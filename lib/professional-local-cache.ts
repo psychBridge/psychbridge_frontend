@@ -563,7 +563,7 @@ export function touchProBookingsEtag(etag: string | null): void {
 // 6. Lightweight Non-PII Onboarding Draft Hint
 // ---------------------------------------------------------------------------
 
-const DRAFT_HINT_MAX_AGE_MS = 2 * 60 * 60 * 1000 // matches 2h onboarding cookie
+const DRAFT_HINT_MAX_AGE_MS = 48 * 60 * 60 * 1000 // matches 48h temporary draft TTL & onboarding cookie
 
 export function readProDraftHint(): ProDraftHint | null {
   const entry = readEntry<ProDraftHint>(KEYS.PRO_DRAFT_HINT)

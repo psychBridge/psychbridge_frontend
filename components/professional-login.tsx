@@ -48,6 +48,8 @@ export default function ProfessionalLoginPage() {
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [passwordNotSetPrompt, setPasswordNotSetPrompt] = useState(false)
+  const [draftResumePrompt, setDraftResumePrompt] = useState(false)
+  const [isDraftResumeOtp, setIsDraftResumeOtp] = useState(false)
 
   // Shared OTP state (used by both OTP sign-in and Forgot/Set Password via Redis)
   const [maskedTarget, setMaskedTarget] = useState('')
@@ -120,6 +122,7 @@ export default function ProfessionalLoginPage() {
     setErr('')
     setNotice('')
     setPasswordNotSetPrompt(false)
+    setDraftResumePrompt(false)
   }
 
   function returnToSignIn(method: 'password' | 'otp' = authMethod) {
@@ -133,6 +136,8 @@ export default function ProfessionalLoginPage() {
     setNewPassword('')
     setConfirmPassword('')
     setPasswordNotSetPrompt(false)
+    setDraftResumePrompt(false)
+    setIsDraftResumeOtp(false)
   }
 
   // ---- Password Sign-In (Default) ----
@@ -173,6 +178,9 @@ export default function ProfessionalLoginPage() {
       if (e instanceof ProApiError && e.code === 'PASSWORD_NOT_SET') {
         setPasswordNotSetPrompt(true)
         setErr(e.message)
+      } else if (e instanceof ProApiError && e.code === 'DRAFT_NOT_SUBMITTED') {
+        setDraftResumePrompt(true)
+        setErr(e.message)
       } else {
         setErr((e as Error).message)
       }
@@ -181,7 +189,7 @@ export default function ProfessionalLoginPage() {
     }
   }
 
-  // ---- OTP Sign-In ----
+  // ---- OTP Sign-In (supports both submitted accounts AND resuming saved temporary drafts) ----
   async function sendLoginCode() {
     const clean = identifier.trim()
     if (!clean) {
@@ -192,15 +200,25 @@ export default function ProfessionalLoginPage() {
     clearFeedback()
     setDeliveryNote('')
     setDevOtp('')
+    setIsDraftResumeOtp(false)
     try {
       const res = await professionalRegistrationApi.sendLoginOtp({ identifier: clean })
       setMaskedTarget(res.maskedTarget)
       setDeliveryChannel(res.channel)
-      setDeliveryNote(
-        res.deliveryMode === 'live'
-          ? `Real 6-digit OTP sent via ${res.provider.toUpperCase()} to ${res.maskedTarget}.`
-          : res.note || `OTP dispatched to ${res.maskedTarget}.`,
-      )
+      setIsDraftResumeOtp(Boolean(res.isDraftResume))
+      if (res.isDraftResume) {
+        setDeliveryNote(
+          res.deliveryMode === 'live'
+            ? `Saved registration draft found! Enter the 6-digit OTP${res.verificationLinkSent ? ' or click the magic link' : ''} sent to ${res.maskedTarget} to pick up right where you left off.`
+            : res.note || `Saved registration draft found! Resume code sent to ${res.maskedTarget}.`,
+        )
+      } else {
+        setDeliveryNote(
+          res.deliveryMode === 'live'
+            ? `Real 6-digit OTP sent via ${res.provider.toUpperCase()} to ${res.maskedTarget}.`
+            : res.note || `OTP dispatched to ${res.maskedTarget}.`,
+        )
+      }
       if (res.devOtp) setDevOtp(res.devOtp)
       setView('otp_verify')
       setDigits(Array(6).fill(''))
@@ -235,7 +253,11 @@ export default function ProfessionalLoginPage() {
           .then((me) => reconcileProProfile(me, null))
           .catch(() => {})
       }
-      setGrantedSubtitle('Opening your workspace…')
+      setGrantedSubtitle(
+        res.user.verificationStage === 'draft'
+          ? 'Restoring your saved registration draft…'
+          : 'Opening your workspace…',
+      )
       setView('granted')
       const dest = res.user.verificationStage === 'draft' ? '/professional/register' : '/professional/dashboard'
       setTimeout(() => {
@@ -405,7 +427,9 @@ export default function ProfessionalLoginPage() {
           ) : view === 'otp_verify' ? (
             <>
               <h1 className="mt-1 text-xl font-semibold tracking-tight text-[#231B38]">
-                Verify {deliveryChannel === 'email' ? 'your email OTP' : 'your mobile OTP'}
+                {isDraftResumeOtp
+                  ? 'Resume your saved draft'
+                  : `Verify ${deliveryChannel === 'email' ? 'your email OTP' : 'your mobile OTP'}`}
               </h1>
               <p className="mt-1 text-sm text-[#52496B]">
                 Enter the 6-digit code sent to <strong className="text-[#231B38]">{maskedTarget}</strong>.
@@ -800,6 +824,20 @@ export default function ProfessionalLoginPage() {
                         <AlertCircle className="mt-0.5 size-4 shrink-0" />
                         <span>{err}</span>
                       </div>
+                      {draftResumePrompt && (
+                        <div className="flex flex-wrap gap-2 pl-6">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAuthMethod('otp')
+                              void sendLoginCode()
+                            }}
+                            className="rounded-md bg-[#584787] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#473772]"
+                          >
+                            Send OTP &amp; Resume Draft →
+                          </button>
+                        </div>
+                      )}
                       {passwordNotSetPrompt && (
                         <div className="flex flex-wrap gap-2 pl-6">
                           <button
@@ -859,7 +897,7 @@ export default function ProfessionalLoginPage() {
                       />
                     </div>
                     <p className="mt-1.5 text-[11px] text-[#6B6285]">
-                      We&apos;ll send a live 6-digit one-time code to your registered email or mobile.
+                      We&apos;ll send a live 6-digit code to sign in — or automatically resume an unsubmitted temporary draft saved within the last 48 hours.
                     </p>
                   </div>
 

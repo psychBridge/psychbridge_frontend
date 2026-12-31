@@ -59,6 +59,10 @@ export class ProApiError extends Error {
   attemptsRemaining?: number
   retryAfterSec?: number
   missingDocuments?: string[]
+  draftResumeAvailable?: boolean
+  channel?: 'email' | 'phone'
+  maskedTarget?: string
+  expiresInSec?: number
 
   constructor(
     message: string,
@@ -69,6 +73,10 @@ export class ProApiError extends Error {
       attemptsRemaining?: number
       retryAfterSec?: number
       missingDocuments?: string[]
+      draftResumeAvailable?: boolean
+      channel?: 'email' | 'phone'
+      maskedTarget?: string
+      expiresInSec?: number
     } = {},
   ) {
     super(message)
@@ -78,6 +86,10 @@ export class ProApiError extends Error {
     this.attemptsRemaining = extra.attemptsRemaining
     this.retryAfterSec = extra.retryAfterSec
     this.missingDocuments = extra.missingDocuments
+    this.draftResumeAvailable = extra.draftResumeAvailable
+    this.channel = extra.channel
+    this.maskedTarget = extra.maskedTarget
+    this.expiresInSec = extra.expiresInSec
   }
 }
 
@@ -161,6 +173,8 @@ const NO_REFRESH_PATHS = new Set([
   '/password/forgot/complete',
   '/refresh',
   '/register/personal',
+  '/register/draft/resume/send-otp',
+  '/register/draft/resume/verify',
 ])
 
 interface ProFetchOptions extends RequestInit {
@@ -218,6 +232,10 @@ async function proFetch<T>(path: string, opts: ProFetchOptions = {}, retried = f
       attemptsRemaining: errObj.attemptsRemaining,
       retryAfterSec: errObj.retryAfterSec,
       missingDocuments: errObj.missingDocuments,
+      draftResumeAvailable: errObj.draftResumeAvailable,
+      channel: errObj.channel,
+      maskedTarget: errObj.maskedTarget,
+      expiresInSec: errObj.expiresInSec,
     })
   }
 
@@ -337,7 +355,7 @@ export interface ProfessionalPracticeStep {
   focusAreas: string[]
   modality: 'online' | 'offline' | 'at_home' | 'online_chat_audio' | 'online_video' | 'in_person' | 'hybrid'
   practitionerTier?: 'psychologist' | 'psychologist_gold'
-  serviceModes?: ('online' | 'offline' | 'at_home')[]
+  serviceModes?: ('online' | 'offline' | 'hybrid' | 'at_home')[]
   atHomeSurchargeInr?: number
   sessionFeeInr: number
   statutoryGroup: StatutoryGroup
@@ -444,7 +462,7 @@ export interface PractitionerMeResponse {
     practitionerTier?: 'psychologist' | 'psychologist_gold'
     tierLabel?: string
     isPremiumEligible?: boolean
-    serviceModes?: ('online' | 'offline' | 'at_home')[]
+    serviceModes?: ('online' | 'offline' | 'hybrid' | 'at_home')[]
     atHomeSurchargeInr?: number
     sessionFeeInr: number | null
     optInTalkNow: boolean
@@ -545,8 +563,12 @@ export function resolveStatutoryRequirement(category: string, isStudent: boolean
 
 export interface PractitionerDraftResponse {
   draftId: string
+  temporary?: boolean
   accountStatus?: string
   verificationStage: string
+  currentStep?: number | null
+  expiresAtIso?: string | null
+  updatedAt?: string | null
   applicationId?: string | null
   provisionalWorkspaceId?: string | null
   latestFeedback?: string | null
@@ -586,7 +608,7 @@ export interface PractitionerDraftResponse {
     therapeuticApproaches: string[]
     modality: 'online' | 'offline' | 'at_home' | 'online_chat_audio' | 'online_video' | 'in_person' | 'hybrid'
     practitionerTier?: 'psychologist' | 'psychologist_gold'
-    serviceModes?: ('online' | 'offline' | 'at_home')[]
+    serviceModes?: ('online' | 'offline' | 'hybrid' | 'at_home')[]
     atHomeSurchargeInr?: number
     sessionFeeInr: number
     optInTalkNowFreeQueue: boolean
@@ -602,6 +624,10 @@ export interface PractitionerDraftResponse {
     residentialAddress: AddressBlock | null
     practiceAddress: AddressBlock | null
     payoutUpiOrBankNote: string
+  } | null
+  compliance?: {
+    acceptedGoodStandingNoSanctions: boolean
+    acceptedIndianTelehealthAndDpdp: boolean
   } | null
   verification: ProfessionalVerificationState
   documents: {
@@ -621,11 +647,13 @@ export interface PractitionerDraftResponse {
 
 export const professionalRegistrationApi = {
   /**
-   * Step 1: Save or resume practitioner draft in PostgreSQL (`accounts` + `practitioner_profiles`)
+   * Step 1: Save or update temporary practitioner registration draft in Redis (not committed to PostgreSQL until final submit)
    */
   async checkAndSavePersonalStep(personal: ProfessionalPersonalStep): Promise<{
     draftId: string
     resumed: boolean
+    temporary?: boolean
+    expiresAtIso?: string | null
     verification: ProfessionalVerificationState
     folderPreview: string
     maskedPhone: string | null
@@ -645,6 +673,93 @@ export const professionalRegistrationApi = {
         geoCoords: personal.geoCoords || undefined,
         linkedinOrProfileUrl: personal.linkedinOrProfileUrl || undefined,
       }),
+    })
+  },
+
+  /**
+   * Auto-save Steps 3-5 progress to temporary Redis draft (48h TTL, zero PostgreSQL writes until submit)
+   */
+  async saveDraftProgress(
+    payload: {
+      currentStep?: number
+      practice?: Partial<ProfessionalPracticeStep> | null
+      addresses?: Partial<ProfessionalAddressStep> | null
+      compliance?: {
+        acceptedGoodStandingNoSanctions: boolean
+        acceptedIndianTelehealthAndDpdp: boolean
+      }
+    },
+    opts: { keepalive?: boolean } = {},
+  ): Promise<{
+    draftId: string
+    saved: boolean
+    temporary: boolean
+    currentStep: number
+    updatedAt: string
+    expiresAtIso: string | null
+  }> {
+    return proFetch('/register/draft', {
+      method: 'PUT',
+      keepalive: opts.keepalive,
+      skipRefresh: true,
+      body: JSON.stringify(payload),
+    })
+  },
+
+  /**
+   * Send OTP + magic link to resume a saved temporary draft (after accidental logoff / new browser)
+   */
+  async sendResumeDraftOtp(params: {
+    identifier: string
+    channel?: 'email' | 'phone'
+  }): Promise<{
+    channel: 'email' | 'phone'
+    maskedTarget: string
+    expiresInSec: number
+    resendAfterSec: number
+    deliveryMode: string
+    provider: string
+    verificationLinkSent?: boolean
+    isDraftResume: boolean
+    verificationStage: string
+    expiresAtIso?: string | null
+    note?: string
+    devOtp?: string
+  }> {
+    return proFetch('/register/draft/resume/send-otp', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    })
+  },
+
+  /**
+   * Verify resume OTP -> sets HttpOnly onboarding cookie for the saved temporary draft
+   */
+  async verifyResumeDraftOtp(params: {
+    identifier: string
+    code: string
+    channel?: 'email' | 'phone'
+  }): Promise<{
+    resumed: boolean
+    isDraftResume: boolean
+    draftId: string
+    verificationStage: string
+    currentStep: number
+    expiresAtIso: string | null
+  }> {
+    return proFetch('/register/draft/resume/verify', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    })
+  },
+
+  /**
+   * Discard / withdraw an unsubmitted temporary draft (releases temp email/phone hold immediately)
+   */
+  async discardDraft(): Promise<{ withdrawn: boolean; filesRemoved: boolean; temporary?: boolean }> {
+    return proFetch('/application', {
+      method: 'DELETE',
+      skipRefresh: true,
     })
   },
 
@@ -900,6 +1015,9 @@ export const professionalRegistrationApi = {
     provider: string
     temporaryLoginId: string | null
     verificationStage: string
+    isDraftResume?: boolean
+    verificationLinkSent?: boolean
+    expiresAtIso?: string | null
     note?: string
     devOtp?: string
   }> {
@@ -910,13 +1028,16 @@ export const professionalRegistrationApi = {
   },
 
   /**
-   * Verify sign-in OTP -> sets HttpOnly practitioner session cookies
+   * Verify sign-in OTP -> sets HttpOnly practitioner session cookies (or onboarding cookies for saved draft resume)
    */
   async verifyLoginOtp(params: {
     identifier: string
     code: string
     channel?: 'email' | 'phone'
   }): Promise<{
+    isDraftResume?: boolean
+    draftId?: string
+    currentStep?: number
     user: {
       accountId: string
       fullLegalName: string

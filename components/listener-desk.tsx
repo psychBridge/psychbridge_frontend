@@ -341,9 +341,9 @@ export function ListenerDesk() {
 
   if (authChecking || !listener) {
     return (
-      <div className="min-h-screen bg-[#F9F5FA] text-[#231B38] grid place-items-center px-4">
-        <div className="flex items-center gap-2 text-sm text-[#52496B]">
-          <Loader2 className="size-4 animate-spin text-[#584787]" />
+      <div className="min-h-screen bg-[#F7F8FC] text-[#12182D] grid place-items-center px-4">
+        <div className="flex items-center gap-2 text-sm text-[#4F5973]">
+          <Loader2 className="size-4 animate-spin text-[#6C5CE7]" />
           <span>Opening Listener Desk…</span>
         </div>
       </div>
@@ -362,44 +362,44 @@ export function ListenerDesk() {
   ]
 
   return (
-    <div className="min-h-screen bg-[#F9F5FA] text-[#231B38] flex">
-      {/* Clean White Sidebar */}
+    <div className="min-h-dvh bg-[#F7F8FC] text-[#12182D] flex">
+      {/* Midnight Navy Sidebar */}
       <aside
-        className={`hidden md:flex flex-col border-r border-[#E8DFEE] bg-white transition-all duration-200 sticky top-0 h-screen ${
-          sidebarCollapsed ? 'w-18 px-2.5 py-5' : 'w-60 px-4 py-5'
+        className={`hidden md:flex flex-col border-r border-white/[0.08] bg-[#11172B] text-white transition-all duration-200 sticky top-0 h-dvh shrink-0 ${
+          sidebarCollapsed ? 'w-18 px-2.5 py-5' : 'w-62 px-3.5 py-5'
         }`}
       >
         <button
           type="button"
           onClick={() => setSidebarCollapsed((c) => !c)}
-          className="flex items-center gap-2.5 text-left mb-6"
+          className="flex items-center gap-2.5 px-1.5 text-left mb-5"
           aria-label={sidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'}
         >
-          <img src="/psycbridge-logo.png" alt="psycBridge" width={32} height={32} className="size-8 shrink-0 rounded-lg object-cover" />
+          <img src="/psycbridge-logo.png" alt="psycBridge" width={34} height={34} className="size-8.5 shrink-0 rounded-xl object-cover ring-1 ring-white/15" />
           {!sidebarCollapsed && (
-            <span>
-              <strong className="block text-sm font-semibold leading-tight text-[#231B38]">psycBridge</strong>
-              <span className="block text-[11px] text-[#6B6285]">Listener Desk</span>
+            <span className="min-w-0">
+              <strong className="block text-sm font-semibold tracking-tight leading-tight text-white">psycBridge</strong>
+              <span className="block text-[11px] text-[#8E9AB8]">Listener Desk</span>
             </span>
           )}
         </button>
 
         {!sidebarCollapsed ? (
-          <div className="mb-5 flex items-center gap-2.5 rounded-lg border border-[#E8DFEE] bg-[#FAF6FB] p-2.5">
-            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[#584787] text-xs font-semibold text-white">
+          <div className="mb-5 flex items-center gap-2.5 rounded-xl border border-white/[0.09] bg-white/[0.04] p-2.5">
+            <span className="grid size-8 shrink-0 place-items-center rounded-full pb-indigo-pill text-xs font-semibold text-white">
               {listenerInitials}
             </span>
             <div className="min-w-0 flex-1">
-              <strong className="block truncate text-xs font-semibold text-[#231B38]">{listenerName}</strong>
-              <span className="block truncate text-[11px] text-[#6B6285]">
+              <strong className="block truncate text-xs font-semibold text-white">{listenerName}</strong>
+              <span className="block truncate text-[11px] text-[#9BA6C5]">
                 {listener.phone ? `+91 ${listener.phone}` : 'Supervised listener'}
               </span>
             </div>
-            <span className={`size-2 rounded-full ${online ? 'bg-[#059669]' : 'bg-[#D97706]'}`} />
+            <span className={`size-2 rounded-full ${online ? 'bg-[#34D399]' : 'bg-[#F59E0B]'}`} />
           </div>
         ) : (
           <div className="mb-5 flex justify-center">
-            <span className="grid size-8 place-items-center rounded-full bg-[#584787] text-xs font-semibold text-white">
+            <span className="grid size-8 place-items-center rounded-full pb-indigo-pill text-xs font-semibold text-white">
               {listenerInitials}
             </span>
           </div>
@@ -413,16 +413,22 @@ export function ListenerDesk() {
                 key={label}
                 type="button"
                 onClick={() => setActiveNav(label)}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium transition-all ${
                   active
-                    ? 'bg-[#FCEBF0] text-[#584787] font-semibold'
-                    : 'text-[#52496B] hover:bg-[#FAF6FB] hover:text-[#231B38]'
-                } ${sidebarCollapsed ? 'justify-center' : ''}`}
+                    ? 'pb-indigo-pill text-white font-semibold'
+                    : 'text-[#A2ADC9] hover:bg-white/[0.06] hover:text-white'
+                } ${sidebarCollapsed ? 'justify-center px-0' : ''}`}
               >
                 <Icon className="size-4 shrink-0" />
                 {!sidebarCollapsed && <span className="flex-1 text-left">{label}</span>}
                 {!sidebarCollapsed && badge && (
-                  <span className="rounded bg-[#584787] px-1.5 py-0.5 text-[10px] font-semibold text-white">{badge}</span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 font-pro-mono text-[10px] font-semibold ${
+                      active ? 'bg-white/20 text-white' : 'bg-white/[0.08] text-[#C5CEE6]'
+                    }`}
+                  >
+                    {badge}
+                  </span>
                 )}
               </button>
             )
@@ -430,12 +436,14 @@ export function ListenerDesk() {
         </nav>
 
         {!sidebarCollapsed && (
-          <div className="mt-4 space-y-3 border-t border-[#E8DFEE] pt-4">
-            <div className="rounded-lg border border-[#A7F3D0] bg-[#ECFDF5]/60 p-3 text-xs">
-              <p className="flex items-center gap-1.5 font-semibold text-[#065F46]">
-                <ShieldCheck className="size-3.5 text-[#059669]" /> Supervision active
+          <div className="mt-4 pt-4 border-t border-white/[0.08]">
+            <div className="rounded-xl border border-white/[0.09] bg-white/[0.04] p-3.5 text-xs">
+              <p className="flex items-center gap-1.5 font-semibold text-white">
+                <ShieldCheck className="size-3.5 text-[#34D399]" /> Supervision active
               </p>
-              <p className="mt-1 text-[11px] text-[#047857]">Escalate high-risk cases immediately.</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#9BA6C5]">
+                Escalate high-risk cases immediately. All chats are confidential.
+              </p>
             </div>
           </div>
         )}
@@ -443,20 +451,20 @@ export function ListenerDesk() {
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Topbar */}
-        <header className="sticky top-0 z-10 border-b border-[#E8DFEE] bg-white">
+        {/* Midnight Navy Topbar */}
+        <header className="sticky top-0 z-10 border-b border-white/[0.08] bg-[#141B33] text-white">
           <div className="mx-auto flex min-h-14 sm:min-h-15 max-w-6xl items-center justify-between gap-2 sm:gap-3 px-3.5 sm:px-6 py-1.5">
-            <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-[#6B6285] min-w-0">
-              <span className="font-semibold text-[#231B38] md:hidden truncate">psycBridge</span>
+            <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-[#9BA6C5] min-w-0">
+              <span className="font-semibold text-white md:hidden truncate">psycBridge</span>
               <span className="hidden md:inline">Listener Desk</span>
-              <ChevronRight className="size-3.5 shrink-0" />
-              <strong className="text-[#231B38] truncate">{activeNav}</strong>
+              <ChevronRight className="size-3.5 shrink-0 text-white/30" />
+              <strong className="text-white truncate">{activeNav}</strong>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {showSearch && (
                 <input
-                  className="hidden sm:block h-9 w-36 rounded-lg border border-[#D8CBE6] bg-white px-2.5 text-xs text-[#231B38] outline-none focus:border-[#584787]"
+                  className="hidden sm:block h-9 w-40 rounded-xl border border-white/15 bg-white/[0.07] px-3 text-xs text-white placeholder:text-[#9BA6C5] outline-none focus:border-[#7A6CF6]"
                   placeholder="Search…"
                   autoFocus
                   onChange={(e) => e.target.value && announce(`Searching "${e.target.value}"`)}
@@ -466,7 +474,7 @@ export function ListenerDesk() {
                 type="button"
                 aria-label="Search"
                 onClick={() => setShowSearch((s) => !s)}
-                className="grid size-10 sm:size-9 place-items-center rounded-lg border border-[#E8DFEE] bg-white text-[#52496B] hover:bg-[#FAF6FB]"
+                className="grid size-9.5 sm:size-9 place-items-center rounded-xl border border-white/15 bg-white/[0.06] text-[#D6DDF0] hover:bg-white/[0.12] hover:text-white"
               >
                 <Search className="size-4" />
               </button>
@@ -474,7 +482,7 @@ export function ListenerDesk() {
                 type="button"
                 aria-label="Notifications"
                 onClick={() => announce('No new notifications')}
-                className="grid size-10 sm:size-9 place-items-center rounded-lg border border-[#E8DFEE] bg-white text-[#52496B] hover:bg-[#FAF6FB]"
+                className="grid size-9.5 sm:size-9 place-items-center rounded-xl border border-white/15 bg-white/[0.06] text-[#D6DDF0] hover:bg-white/[0.12] hover:text-white"
               >
                 <Bell className="size-4" />
               </button>
@@ -482,7 +490,7 @@ export function ListenerDesk() {
                 type="button"
                 aria-label="Sign out"
                 onClick={() => void handleSignOut()}
-                className="inline-flex min-h-10 sm:min-h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#D8CBE6] bg-white px-2.5 sm:px-3 text-xs font-medium text-[#52496B] hover:text-[#231B38]"
+                className="inline-flex min-h-9.5 sm:min-h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/[0.06] px-2.5 sm:px-3 text-xs font-medium text-[#D6DDF0] hover:bg-white/[0.12] hover:text-white"
               >
                 <LogOut className="size-3.5 shrink-0" /> <span className="hidden min-[360px]:inline">Sign out</span>
               </button>
@@ -491,9 +499,9 @@ export function ListenerDesk() {
 
           {/* Mobile Search Input Row */}
           {showSearch && (
-            <div className="border-t border-[#E8DFEE] bg-[#FAF6FB] px-3.5 py-2 sm:hidden">
+            <div className="border-t border-white/[0.08] bg-[#18203B] px-3.5 py-2 sm:hidden">
               <input
-                className="h-10 w-full rounded-lg border border-[#D8CBE6] bg-white px-3 text-xs text-[#231B38] outline-none focus:border-[#584787]"
+                className="h-10 w-full rounded-xl border border-white/15 bg-[#12182D] px-3 text-xs text-white placeholder:text-[#9BA6C5] outline-none focus:border-[#7A6CF6]"
                 placeholder="Search queue or clients…"
                 autoFocus
                 onChange={(e) => e.target.value && announce(`Searching "${e.target.value}"`)}
@@ -504,17 +512,17 @@ export function ListenerDesk() {
           {/* Mobile Scrollable Section Navigation */}
           <nav
             aria-label="Listener sections"
-            className="flex items-center gap-1.5 overflow-x-auto border-t border-[#E8DFEE] bg-[#FAF6FB] px-3.5 py-2 no-scrollbar md:hidden"
+            className="flex items-center gap-1.5 overflow-x-auto border-t border-white/[0.08] bg-[#18203B] px-3.5 py-2 no-scrollbar md:hidden"
           >
             {navItems.map(([label, Icon, badge]) => (
               <button
                 key={label}
                 type="button"
                 onClick={() => setActiveNav(label)}
-                className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-9.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-medium transition-colors ${
                   activeNav === label
-                    ? 'border-[#584787] bg-[#584787] text-white font-semibold'
-                    : 'border-[#D8CBE6] bg-white text-[#3B2D5C]'
+                    ? 'border-[#7A6CF6] pb-indigo-pill text-white font-semibold'
+                    : 'border-white/12 bg-white/[0.05] text-[#C5CEE6]'
                 }`}
               >
                 <Icon className="size-3.5 shrink-0" />
@@ -522,7 +530,7 @@ export function ListenerDesk() {
                 {badge && (
                   <span
                     className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                      activeNav === label ? 'bg-white/20 text-white' : 'bg-[#584787] text-white'
+                      activeNav === label ? 'bg-white/20 text-white' : 'bg-[#6C5CE7] text-white'
                     }`}
                   >
                     {badge}
@@ -537,36 +545,44 @@ export function ListenerDesk() {
 
           {activeNav === 'Desk' && (
             <>
-              <div className="flex flex-wrap items-end justify-between gap-4">
+              {/* Midnight Navy Desk Hero Banner */}
+              <div className="pb-navy-hero flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#232D52] p-5 sm:p-6 text-white shadow-[0_14px_34px_rgba(16,22,43,0.14)]">
                 <div>
-                  <p className="inline-flex items-center gap-1.5 font-pro-mono text-[11px] font-semibold uppercase tracking-wider text-[#059669]">
-                    <span className="size-2 rounded-full bg-[#059669]" /> Live Pilot Queue
+                  <p className="inline-flex items-center gap-1.5 font-pro-mono text-[11px] font-semibold uppercase tracking-wider text-[#34D399]">
+                    <span className="size-2 rounded-full bg-[#34D399]" /> Live Pilot Queue
                   </p>
-                  <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[#231B38]">
+                  <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-white">
                     Your desk, at your pace.
                   </h1>
-                  <p className="mt-1 text-sm text-[#52496B]">
+                  <p className="mt-1 text-sm text-[#B8C2DE]">
                     Priority-sorted talk requests during nightly Talk Hours (7–11 PM IST).
                   </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => announce('Supervisor escalation is available 24/7 during shifts.')}
-                    className="h-9 rounded-lg border border-[#D8CBE6] bg-white px-3 text-xs font-medium text-[#52496B] hover:bg-[#FAF6FB]"
+                    className="h-9.5 rounded-xl border border-white/18 bg-white/[0.07] px-3.5 text-xs font-medium text-white hover:bg-white/[0.14]"
                   >
-                    Need help?
+                    Supervisor Help
+                  </button>
+                  <button
+                    type="button"
+                    onClick={refreshQueue}
+                    className="h-9.5 rounded-xl pb-indigo-pill px-3.5 text-xs font-semibold text-white"
+                  >
+                    Refresh Queue
                   </button>
                 </div>
               </div>
 
               {/* Availability Switcher */}
-              <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E8DFEE] bg-white p-4 sm:p-5">
+              <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E5E8F2] bg-white p-4 sm:p-5 shadow-[0_2px_12px_rgba(17,23,43,0.04)]">
                 <div className="flex items-center gap-3">
                   <span
-                    className={`grid size-10 place-items-center rounded-lg ${
+                    className={`grid size-10 place-items-center rounded-xl ${
                       availability === 'Available'
-                        ? 'bg-[#ECFDF5] text-[#059669]'
+                        ? 'bg-[#141A33] text-[#34D399]'
                         : availability === 'Paused'
                           ? 'bg-[#FFFBEB] text-[#B45309]'
                           : 'bg-[#FEF2F2] text-[#DC2626]'
@@ -575,9 +591,9 @@ export function ListenerDesk() {
                     <Activity className="size-5" />
                   </span>
                   <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6285]">Your status</p>
-                    <h2 className="text-base font-semibold text-[#231B38]">{availability}</h2>
-                    <p className="text-xs text-[#6B6285]">{queueLabel}</p>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#66708A]">Your status</p>
+                    <h2 className="text-base font-bold text-[#12182D]">{availability}</h2>
+                    <p className="text-xs text-[#66708A]">{queueLabel}</p>
                   </div>
                 </div>
 
@@ -589,14 +605,14 @@ export function ListenerDesk() {
                         key={st}
                         type="button"
                         onClick={() => setAvailability(st)}
-                        className={`inline-flex min-h-11 sm:min-h-9.5 items-center justify-center gap-1.5 rounded-lg border px-2.5 sm:px-3.5 py-2 text-xs font-medium transition-colors ${
+                        className={`inline-flex min-h-11 sm:min-h-9.5 items-center justify-center gap-1.5 rounded-xl border px-2.5 sm:px-3.5 py-2 text-xs font-medium transition-colors ${
                           active
                             ? st === 'Available'
-                              ? 'border-[#584787] bg-[#584787] text-white'
+                              ? 'border-[#6C5CE7] pb-indigo-pill text-white'
                               : st === 'Paused'
                                 ? 'border-[#D97706] bg-[#FFFBEB] text-[#B45309]'
                                 : 'border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C]'
-                            : 'border-[#D8CBE6] bg-white text-[#52496B] hover:bg-[#FAF6FB]'
+                            : 'border-[#D6DCEB] bg-white text-[#4F5973] hover:bg-[#F4F2FF]'
                         }`}
                       >
                         {st === 'Available' ? (
@@ -614,7 +630,7 @@ export function ListenerDesk() {
               </section>
 
               {err && (
-                <div className="flex items-center gap-2 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-xs text-[#B91C1C]">
+                <div className="flex items-center gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-xs text-[#B91C1C]">
                   <AlertCircle className="size-4 shrink-0" />
                   <span>{err} (Backend API: port 3000)</span>
                 </div>
@@ -622,54 +638,54 @@ export function ListenerDesk() {
 
               {/* Metrics Row */}
               <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-                <div className="rounded-xl border border-[#E8DFEE] bg-white p-4">
-                  <span className="text-xs text-[#6B6285]">Waiting now</span>
-                  <strong className="font-pro-mono mt-1.5 block text-2xl font-semibold text-[#231B38]">{queueLen}</strong>
-                  <span className="text-xs text-[#6B6285]">{onlineCount} listener(s) online</span>
+                <div className="rounded-2xl border border-[#E5E8F2] bg-white p-4 shadow-[0_2px_12px_rgba(17,23,43,0.04)]">
+                  <span className="text-xs text-[#66708A]">Waiting now</span>
+                  <strong className="font-pro-mono mt-1.5 block text-2xl font-bold text-[#12182D]">{queueLen}</strong>
+                  <span className="text-xs text-[#66708A]">{onlineCount} listener(s) online</span>
                 </div>
-                <div className="rounded-xl border border-[#E8DFEE] bg-white p-4">
-                  <span className="text-xs text-[#6B6285]">Clients helped</span>
-                  <strong className="font-pro-mono mt-1.5 block text-2xl font-semibold text-[#231B38]">24</strong>
-                  <span className="text-xs text-[#6B6285]">this month</span>
+                <div className="rounded-2xl border border-[#E5E8F2] bg-white p-4 shadow-[0_2px_12px_rgba(17,23,43,0.04)]">
+                  <span className="text-xs text-[#66708A]">Clients helped</span>
+                  <strong className="font-pro-mono mt-1.5 block text-2xl font-bold text-[#12182D]">24</strong>
+                  <span className="text-xs text-[#66708A]">this month</span>
                 </div>
-                <div className="rounded-xl border border-[#E8DFEE] bg-white p-4">
-                  <span className="text-xs text-[#6B6285]">Active hours</span>
-                  <strong className="font-pro-mono mt-1.5 block text-2xl font-semibold text-[#231B38]">18h 40m</strong>
-                  <span className="text-xs text-[#6B6285]">this month</span>
+                <div className="rounded-2xl border border-[#E5E8F2] bg-white p-4 shadow-[0_2px_12px_rgba(17,23,43,0.04)]">
+                  <span className="text-xs text-[#66708A]">Active hours</span>
+                  <strong className="font-pro-mono mt-1.5 block text-2xl font-bold text-[#12182D]">18h 40m</strong>
+                  <span className="text-xs text-[#66708A]">this month</span>
                 </div>
-                <div className="rounded-xl border border-[#E8DFEE] bg-white p-4">
-                  <span className="text-xs text-[#6B6285]">Current status</span>
-                  <strong className="mt-1.5 block text-lg font-semibold text-[#231B38]">{availability}</strong>
-                  <span className="text-xs text-[#6B6285]">{online ? 'Visible to seekers' : 'Not accepting cases'}</span>
+                <div className="rounded-2xl border border-[#E5E8F2] bg-white p-4 shadow-[0_2px_12px_rgba(17,23,43,0.04)]">
+                  <span className="text-xs text-[#66708A]">Current status</span>
+                  <strong className="mt-1.5 block text-lg font-bold text-[#12182D]">{availability}</strong>
+                  <span className="text-xs text-[#66708A]">{online ? 'Visible to seekers' : 'Not accepting cases'}</span>
                 </div>
               </div>
 
               {/* Queue + Next Up / Clients */}
               <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr] items-start">
-                <section className="rounded-xl border border-[#E8DFEE] bg-white overflow-hidden">
-                  <div className="flex items-center justify-between border-b border-[#E8DFEE] px-5 py-4">
+                <section className="rounded-2xl border border-[#E5E8F2] bg-white overflow-hidden shadow-[0_2px_12px_rgba(17,23,43,0.04)]">
+                  <div className="flex items-center justify-between border-b border-[#E5E8F2] px-5 py-4">
                     <div>
-                      <h2 className="text-sm font-semibold text-[#231B38]">People waiting</h2>
-                      <p className="text-xs text-[#6B6285]">Priority-sorted automatically (risk, wait duration).</p>
+                      <h2 className="text-sm font-semibold text-[#12182D]">People waiting</h2>
+                      <p className="text-xs text-[#66708A]">Priority-sorted automatically (risk, wait duration).</p>
                     </div>
                     <div className="relative">
                       <button
                         type="button"
                         aria-label="More options"
                         onClick={() => setShowMore((o) => !o)}
-                        className="grid size-8 place-items-center rounded-lg border border-[#E8DFEE] bg-white text-[#52496B] hover:bg-[#FAF6FB]"
+                        className="grid size-8 place-items-center rounded-lg border border-[#E5E8F2] bg-white text-[#4F5973] hover:bg-[#FAFBFD]"
                       >
                         <MoreHorizontal className="size-4" />
                       </button>
                       {showMore && (
-                        <div className="absolute right-0 top-9 z-20 w-40 rounded-lg border border-[#E8DFEE] bg-white p-1 shadow-md text-xs">
+                        <div className="absolute right-0 top-9 z-20 w-40 rounded-xl border border-[#E5E8F2] bg-white p-1 shadow-lg text-xs">
                           <button
                             type="button"
                             onClick={() => {
                               setShowMore(false)
                               announce('Sorted by priority.')
                             }}
-                            className="block w-full rounded px-2.5 py-1.5 text-left text-[#3B2D5C] hover:bg-[#FAF6FB]"
+                            className="block w-full rounded-lg px-2.5 py-1.5 text-left text-[#3B4461] hover:bg-[#F4F2FF]"
                           >
                             Sort by priority
                           </button>
@@ -680,7 +696,7 @@ export function ListenerDesk() {
                               refreshQueue()
                               announce('Queue refreshed.')
                             }}
-                            className="block w-full rounded px-2.5 py-1.5 text-left text-[#3B2D5C] hover:bg-[#FAF6FB]"
+                            className="block w-full rounded-lg px-2.5 py-1.5 text-left text-[#3B4461] hover:bg-[#F4F2FF]"
                           >
                             Refresh queue
                           </button>
@@ -690,22 +706,22 @@ export function ListenerDesk() {
                   </div>
 
                   {activeQueue.length === 0 ? (
-                    <div className="px-5 py-10 text-center text-sm text-[#6B6285]">
+                    <div className="px-5 py-10 text-center text-sm text-[#66708A]">
                       Nobody waiting right now. Stay Available to pick up the next case.
                     </div>
                   ) : (
-                    <div className="divide-y divide-[#E8DFEE]">
+                    <div className="divide-y divide-[#ECEFF7]">
                       {activeQueue.map((person, index) => (
-                        <article key={person.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 sm:px-5 py-3.5 hover:bg-[#FAF6FB]">
+                        <article key={person.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 sm:px-5 py-3.5 hover:bg-[#FAFBFD]">
                           <div className="flex items-center gap-3 min-w-0">
-                            <span className="font-pro-mono text-xs text-[#8D84A6]">{String(index + 1).padStart(2, '0')}</span>
+                            <span className="font-pro-mono text-xs text-[#7A84A0]">{String(index + 1).padStart(2, '0')}</span>
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
-                                <strong className="text-sm font-semibold text-[#231B38]">{person.nickname}</strong>
+                                <strong className="text-sm font-semibold text-[#12182D]">{person.nickname}</strong>
                                 <RiskBadge risk={person.risk} />
-                                <span className="text-[11px] text-[#6B6285]">{kindOf(person.nickname)}</span>
+                                <span className="text-[11px] text-[#66708A]">{kindOf(person.nickname)}</span>
                               </div>
-                              <p className="mt-0.5 text-xs text-[#6B6285]">
+                              <p className="mt-0.5 text-xs text-[#66708A]">
                                 Greet in {person.lang === 'hi' ? 'Hindi' : 'English'} · waiting {timeAgo(person.created_at)}
                               </p>
                             </div>
@@ -713,7 +729,7 @@ export function ListenerDesk() {
                           <button
                             type="button"
                             onClick={() => acceptCase(person.id)}
-                            className="min-h-10.5 w-full sm:w-auto shrink-0 rounded-lg bg-[#584787] px-4 py-2 text-xs font-medium text-white hover:bg-[#473772]"
+                            className="min-h-10.5 w-full sm:w-auto shrink-0 rounded-xl pb-indigo-pill px-4 py-2 text-xs font-semibold text-white"
                           >
                             Accept
                           </button>
@@ -722,28 +738,28 @@ export function ListenerDesk() {
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between border-t border-[#E8DFEE] bg-[#FAF6FB] px-5 py-3 text-xs text-[#6B6285]">
+                  <div className="flex items-center justify-between border-t border-[#E5E8F2] bg-[#FAFBFD] px-5 py-3 text-xs text-[#66708A]">
                     <span>Auto-refreshing every 5s</span>
-                    <button type="button" onClick={refreshQueue} className="font-semibold text-[#584787] hover:underline">
+                    <button type="button" onClick={refreshQueue} className="font-semibold text-[#5243C2] hover:underline">
                       Refresh now
                     </button>
                   </div>
                 </section>
 
                 <aside className="space-y-6">
-                  <section className="rounded-xl border border-[#E8DFEE] bg-white p-5 space-y-4">
+                  <section className="rounded-2xl border-2 border-[#7A6CF6] bg-[#F7F5FF] p-5 space-y-4 shadow-[0_4px_16px_rgba(108,92,231,0.08)]">
                     <div className="flex items-center justify-between">
                       <div>
-                        <p className="font-pro-mono text-[11px] font-medium uppercase tracking-wider text-[#6B6285]">Next Up</p>
-                        <h2 className="text-lg font-semibold text-[#231B38]">{activeQueue[0]?.nickname ?? 'No one waiting'}</h2>
+                        <p className="font-pro-mono text-[11px] font-semibold uppercase tracking-wider text-[#6C5CE7]">Next Up</p>
+                        <h2 className="text-lg font-bold text-[#12182D]">{activeQueue[0]?.nickname ?? 'No one waiting'}</h2>
                       </div>
-                      <span className="rounded bg-[#FCEBF0] px-2 py-0.5 text-[11px] font-semibold text-[#584787]">Priority</span>
+                      <span className="rounded-lg bg-[#141A33] px-2.5 py-0.5 text-[11px] font-semibold text-white">Priority</span>
                     </div>
 
                     {activeQueue[0] ? (
                       <>
-                        <div className="rounded-lg border border-[#E8DFEE] bg-[#FAF6FB] p-3 text-xs text-[#52496B]">
-                          <strong className="block text-[#231B38]">Before you accept</strong>
+                        <div className="rounded-xl border border-[#DDD6FE] bg-white p-3 text-xs text-[#4F5973]">
+                          <strong className="block text-[#12182D]">Before you accept</strong>
                           <span className="mt-0.5 block">
                             {kindOf(activeQueue[0].nickname)} · {activeQueue[0].lang} · waiting {timeAgo(activeQueue[0].created_at)}
                           </span>
@@ -752,44 +768,44 @@ export function ListenerDesk() {
                           type="button"
                           onClick={acceptNext}
                           disabled={!online}
-                          className="inline-flex h-10.5 w-full items-center justify-center gap-2 rounded-lg bg-[#584787] text-sm font-medium text-white hover:bg-[#473772] disabled:opacity-50"
+                          className="inline-flex h-10.5 w-full items-center justify-center gap-2 rounded-xl pb-indigo-pill text-sm font-semibold text-white disabled:opacity-50"
                         >
                           <HeartHandshake className="size-4" />
                           {online ? 'Accept next' : 'Go Available to accept'}
                         </button>
                       </>
                     ) : (
-                      <div className="rounded-lg border border-[#E8DFEE] bg-[#FAF6FB] p-4 text-center text-xs text-[#6B6285]">
+                      <div className="rounded-xl border border-[#DDD6FE] bg-white p-4 text-center text-xs text-[#66708A]">
                         You are caught up. Keep status Available for walk-ins.
                       </div>
                     )}
                   </section>
 
-                  <section className="rounded-xl border border-[#E8DFEE] bg-white p-5">
-                    <div className="flex items-center justify-between pb-3 border-b border-[#E8DFEE]">
+                  <section className="rounded-2xl border border-[#E5E8F2] bg-white p-5 shadow-[0_2px_12px_rgba(17,23,43,0.04)]">
+                    <div className="flex items-center justify-between pb-3 border-b border-[#E5E8F2]">
                       <div>
-                        <h2 className="text-sm font-semibold text-[#231B38]">My clients</h2>
-                        <p className="text-xs text-[#6B6285]">Owned cases, alias-only.</p>
+                        <h2 className="text-sm font-semibold text-[#12182D]">My clients</h2>
+                        <p className="text-xs text-[#66708A]">Owned cases, alias-only.</p>
                       </div>
                       <button
                         type="button"
                         onClick={() => setActiveNav('My clients')}
-                        className="text-xs font-semibold text-[#584787] hover:underline"
+                        className="text-xs font-semibold text-[#5243C2] hover:underline"
                       >
                         View all →
                       </button>
                     </div>
-                    <div className="divide-y divide-[#E8DFEE]">
+                    <div className="divide-y divide-[#ECEFF7]">
                       {directory.slice(0, 4).map((client) => (
                         <button
                           key={client.alias}
                           type="button"
                           onClick={() => setSelectedClient(client)}
-                          className="flex w-full items-center justify-between py-3 text-left hover:bg-[#FAF6FB] px-1 rounded"
+                          className="flex w-full items-center justify-between py-3 text-left hover:bg-[#FAFBFD] px-1 rounded-lg"
                         >
                           <div>
-                            <strong className="block text-xs font-semibold text-[#231B38]">{client.alias}</strong>
-                            <span className="text-[11px] text-[#6B6285]">
+                            <strong className="block text-xs font-semibold text-[#12182D]">{client.alias}</strong>
+                            <span className="text-[11px] text-[#66708A]">
                               {client.lang} · {client.time}
                             </span>
                           </div>
@@ -801,17 +817,17 @@ export function ListenerDesk() {
                 </aside>
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border border-[#E8DFEE] bg-white px-4 py-3 text-xs text-[#52496B]">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-2xl border border-[#E5E8F2] bg-white px-4 py-3 text-xs text-[#4F5973] shadow-[0_2px_12px_rgba(17,23,43,0.03)]">
                 <span className="flex items-start sm:items-center gap-2">
                   <ShieldCheck className="size-4 shrink-0 text-[#059669] mt-0.5 sm:mt-0" />
                   <span>
-                    <strong>Listener boundaries:</strong> Support and escalate safety risks; no medical diagnosis or prescribing.
+                    <strong className="text-[#12182D]">Listener boundaries:</strong> Support and escalate safety risks; no medical diagnosis or prescribing.
                   </span>
                 </span>
                 <button
                   type="button"
                   onClick={() => announce('Boundaries: listen without diagnosing and escalate safety risks.')}
-                  className="inline-flex min-h-9 shrink-0 items-center font-semibold text-[#584787] hover:underline"
+                  className="inline-flex min-h-9 shrink-0 items-center font-semibold text-[#5243C2] hover:underline"
                 >
                   Read boundaries
                 </button>
@@ -823,8 +839,8 @@ export function ListenerDesk() {
             <section className="space-y-4">
               <div className="flex items-end justify-between">
                 <div>
-                  <h1 className="text-2xl font-semibold text-[#231B38]">My clients ({directory.length})</h1>
-                  <p className="text-sm text-[#52496B]">Supervised caseload history — alias-protected.</p>
+                  <h1 className="text-2xl font-bold text-[#12182D]">My clients ({directory.length})</h1>
+                  <p className="text-sm text-[#4F5973]">Supervised caseload history — alias-protected.</p>
                 </div>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -833,14 +849,14 @@ export function ListenerDesk() {
                     key={c.alias}
                     type="button"
                     onClick={() => setSelectedClient(c)}
-                    className="flex items-start justify-between gap-3 rounded-xl border border-[#E8DFEE] bg-white p-5 text-left hover:border-[#8D84A6]"
+                    className="flex items-start justify-between gap-3 rounded-2xl border border-[#E5E8F2] bg-white p-5 text-left hover:border-[#7A6CF6] hover:bg-[#FAF9FF] transition-all shadow-[0_2px_12px_rgba(17,23,43,0.04)]"
                   >
                     <div>
-                      <strong className="text-sm font-semibold text-[#231B38]">{c.alias}</strong>
-                      <p className="mt-0.5 text-xs text-[#6B6285]">
+                      <strong className="text-sm font-semibold text-[#12182D]">{c.alias}</strong>
+                      <p className="mt-0.5 text-xs text-[#66708A]">
                         {c.lang} · {c.lastSeen}
                       </p>
-                      <p className="mt-2 text-xs text-[#52496B]">{c.summary}</p>
+                      <p className="mt-2 text-xs text-[#4F5973]">{c.summary}</p>
                     </div>
                     <RiskBadge risk={c.risk} />
                   </button>
@@ -852,33 +868,33 @@ export function ListenerDesk() {
           {activeNav === 'Analytics' && (
             <section className="space-y-5">
               <div>
-                <h1 className="text-2xl font-semibold text-[#231B38]">Weekly listening pulse</h1>
-                <p className="text-sm text-[#52496B]">Conversations held, hours logged, and follow-up handoffs.</p>
+                <h1 className="text-2xl font-bold text-[#12182D]">Weekly listening pulse</h1>
+                <p className="text-sm text-[#4F5973]">Conversations held, hours logged, and follow-up handoffs.</p>
               </div>
               <div className="grid gap-4 sm:grid-cols-3">
-                <div className="rounded-xl border border-[#E8DFEE] bg-white p-5">
-                  <span className="text-xs text-[#6B6285]">Listening hours</span>
-                  <strong className="font-pro-mono mt-1 block text-2xl font-semibold text-[#231B38]">18.5</strong>
+                <div className="rounded-2xl border border-[#E5E8F2] bg-white p-5 shadow-[0_2px_12px_rgba(17,23,43,0.04)]">
+                  <span className="text-xs text-[#66708A]">Listening hours</span>
+                  <strong className="font-pro-mono mt-1 block text-2xl font-bold text-[#12182D]">18.5</strong>
                   <span className="text-xs text-[#059669]">+12% from last week</span>
                 </div>
-                <div className="rounded-xl border border-[#E8DFEE] bg-white p-5">
-                  <span className="text-xs text-[#6B6285]">Conversations held</span>
-                  <strong className="font-pro-mono mt-1 block text-2xl font-semibold text-[#231B38]">31</strong>
-                  <span className="text-xs text-[#6B6285]">9 returning seekers</span>
+                <div className="rounded-2xl border border-[#E5E8F2] bg-white p-5 shadow-[0_2px_12px_rgba(17,23,43,0.04)]">
+                  <span className="text-xs text-[#66708A]">Conversations held</span>
+                  <strong className="font-pro-mono mt-1 block text-2xl font-bold text-[#12182D]">31</strong>
+                  <span className="text-xs text-[#66708A]">9 returning seekers</span>
                 </div>
-                <div className="rounded-xl border border-[#E8DFEE] bg-white p-5">
-                  <span className="text-xs text-[#6B6285]">Follow-ups closed</span>
-                  <strong className="font-pro-mono mt-1 block text-2xl font-semibold text-[#231B38]">11</strong>
-                  <span className="text-xs text-[#6B6285]">89% completed on time</span>
+                <div className="rounded-2xl border border-[#E5E8F2] bg-white p-5 shadow-[0_2px_12px_rgba(17,23,43,0.04)]">
+                  <span className="text-xs text-[#66708A]">Follow-ups closed</span>
+                  <strong className="font-pro-mono mt-1 block text-2xl font-bold text-[#12182D]">11</strong>
+                  <span className="text-xs text-[#66708A]">89% completed on time</span>
                 </div>
               </div>
             </section>
           )}
 
           {activeNav === 'Schedule' && (
-            <section className="rounded-xl border border-[#E8DFEE] bg-white p-6 space-y-4">
-              <h1 className="text-xl font-semibold text-[#231B38]">Today&apos;s shift schedule</h1>
-              <div className="divide-y divide-[#E8DFEE]">
+            <section className="rounded-2xl border border-[#E5E8F2] bg-white p-6 space-y-4 shadow-[0_2px_12px_rgba(17,23,43,0.04)]">
+              <h1 className="text-xl font-bold text-[#12182D]">Today&apos;s shift schedule</h1>
+              <div className="divide-y divide-[#ECEFF7]">
                 {[
                   { time: '09:30 AM', title: 'Listener desk shift', detail: 'Available for Talk Now queue · 2 hrs' },
                   { time: '12:30 PM', title: 'Decompression break', detail: '30 min recovery window' },
@@ -886,10 +902,10 @@ export function ListenerDesk() {
                 ].map((item) => (
                   <div key={item.time} className="flex items-center justify-between py-3.5">
                     <div>
-                      <strong className="block text-sm font-medium text-[#231B38]">{item.title}</strong>
-                      <span className="text-xs text-[#6B6285]">{item.detail}</span>
+                      <strong className="block text-sm font-medium text-[#12182D]">{item.title}</strong>
+                      <span className="text-xs text-[#66708A]">{item.detail}</span>
                     </div>
-                    <span className="font-pro-mono text-xs font-medium text-[#584787]">{item.time}</span>
+                    <span className="font-pro-mono text-xs font-semibold text-[#5243C2]">{item.time}</span>
                   </div>
                 ))}
               </div>
@@ -915,18 +931,18 @@ export function ListenerDesk() {
                   body: 'Summarize triggers and support goals cleanly so clients never repeat their story.',
                 },
               ].map((b) => (
-                <article key={b.title} className="rounded-xl border border-[#E8DFEE] bg-white p-5 flex flex-col justify-between gap-4">
+                <article key={b.title} className="rounded-2xl border border-[#E5E8F2] bg-white p-5 flex flex-col justify-between gap-4 shadow-[0_2px_12px_rgba(17,23,43,0.04)]">
                   <div>
-                    <span className="rounded bg-[#FCEBF0] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#584787]">
+                    <span className="rounded-md bg-[#F1EEFF] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#5243C2]">
                       {b.tag}
                     </span>
-                    <h2 className="mt-2.5 text-sm font-semibold text-[#231B38]">{b.title}</h2>
-                    <p className="mt-1 text-xs leading-relaxed text-[#52496B]">{b.body}</p>
+                    <h2 className="mt-2.5 text-sm font-semibold text-[#12182D]">{b.title}</h2>
+                    <p className="mt-1 text-xs leading-relaxed text-[#4F5973]">{b.body}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => announce(`Opened "${b.title}"`)}
-                    className="text-left text-xs font-semibold text-[#584787] hover:underline"
+                    className="text-left text-xs font-semibold text-[#5243C2] hover:underline"
                   >
                     Read brief →
                   </button>
@@ -940,19 +956,19 @@ export function ListenerDesk() {
               {[
                 { title: 'Notifications', sub: 'Shift and handoff alerts enabled', state: 'On' },
                 { title: 'Privacy mode', sub: 'Alias-only workspace enforced', state: 'Protected' },
-                { title: 'Theme', sub: 'High-contrast clinical light UI', state: 'Light' },
+                { title: 'Theme', sub: 'Midnight navy shell + crisp light canvas', state: 'Active' },
               ].map((s) => (
                 <button
                   key={s.title}
                   type="button"
                   onClick={() => announce(`${s.title}: ${s.state}`)}
-                  className="rounded-xl border border-[#E8DFEE] bg-white p-5 text-left hover:border-[#8D84A6]"
+                  className="rounded-2xl border border-[#E5E8F2] bg-white p-5 text-left hover:border-[#7A6CF6] shadow-[0_2px_12px_rgba(17,23,43,0.04)]"
                 >
                   <div className="flex items-center justify-between">
-                    <strong className="text-sm font-semibold text-[#231B38]">{s.title}</strong>
+                    <strong className="text-sm font-semibold text-[#12182D]">{s.title}</strong>
                     <span className="text-xs font-semibold text-[#059669]">{s.state}</span>
                   </div>
-                  <p className="mt-1 text-xs text-[#6B6285]">{s.sub}</p>
+                  <p className="mt-1 text-xs text-[#66708A]">{s.sub}</p>
                 </button>
               ))}
             </section>
@@ -963,7 +979,7 @@ export function ListenerDesk() {
       {/* Notice Toast */}
       {notice && (
         <div
-          className="fixed bottom-5 right-5 z-40 rounded-lg border border-[#584787] bg-white px-4 py-2.5 text-xs font-medium text-[#231B38] shadow-lg"
+          className="fixed bottom-5 right-5 z-40 rounded-xl border border-[#7A6CF6] bg-[#141B33] px-4 py-2.5 text-xs font-medium text-white shadow-xl"
           role="status"
         >
           {notice}
@@ -973,19 +989,19 @@ export function ListenerDesk() {
       {/* Client History Modal */}
       {selectedClient && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0B1020]/55 p-0 sm:p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           onClick={(e) => {
             if (e.target === e.currentTarget) setSelectedClient(null)
           }}
         >
-          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl sm:rounded-xl border border-[#E8DFEE] bg-white p-5 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 shadow-xl space-y-4">
+          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-[#E5E8F2] bg-white p-5 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="font-pro-mono text-[11px] uppercase tracking-wider text-[#6B6285]">Client History</p>
-                <h2 className="mt-0.5 text-xl font-semibold text-[#231B38]">{selectedClient.alias}</h2>
-                <p className="mt-1 text-xs text-[#6B6285] flex items-center gap-2">
+                <p className="font-pro-mono text-[11px] uppercase tracking-wider text-[#6C5CE7]">Client History</p>
+                <h2 className="mt-0.5 text-xl font-bold text-[#12182D]">{selectedClient.alias}</h2>
+                <p className="mt-1 text-xs text-[#66708A] flex items-center gap-2">
                   {selectedClient.lang} <RiskBadge risk={selectedClient.risk} />
                 </p>
               </div>
@@ -993,17 +1009,17 @@ export function ListenerDesk() {
                 type="button"
                 aria-label="Close client history"
                 onClick={() => setSelectedClient(null)}
-                className="grid size-10 place-items-center rounded-lg text-[#6B6285] hover:bg-[#F3ECF8]"
+                className="grid size-10 place-items-center rounded-xl text-[#66708A] hover:bg-[#F4F2FF]"
               >
                 <X className="size-4" />
               </button>
             </div>
-            <p className="text-sm text-[#3B2D5C]">{selectedClient.summary}</p>
-            <div className="divide-y divide-[#E8DFEE] rounded-lg border border-[#E8DFEE] bg-[#FAF6FB]">
+            <p className="text-sm text-[#3B4461]">{selectedClient.summary}</p>
+            <div className="divide-y divide-[#ECEFF7] rounded-xl border border-[#E5E8F2] bg-[#FAFBFD]">
               {selectedClient.history.map((h, i) => (
                 <div key={h} className="flex items-center gap-3 px-4 py-2.5 text-xs">
-                  <span className="font-pro-mono text-[#584787]">{String(i + 1).padStart(2, '0')}</span>
-                  <span className="font-medium text-[#231B38]">{h}</span>
+                  <span className="font-pro-mono font-semibold text-[#5243C2]">{String(i + 1).padStart(2, '0')}</span>
+                  <span className="font-medium text-[#12182D]">{h}</span>
                 </div>
               ))}
             </div>
@@ -1013,32 +1029,32 @@ export function ListenerDesk() {
 
       {/* Live Listening Session Modal */}
       {session && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 p-0 sm:p-4" role="dialog" aria-modal="true">
-          <div className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl sm:rounded-xl border border-[#E8DFEE] bg-white shadow-xl">
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#E8DFEE] px-4 sm:px-5 py-3.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#059669] min-w-0">
-                <span className="size-2 shrink-0 rounded-full bg-[#059669]" />
-                <span className="truncate">Live Session · {session.alias} ({session.lang})</span>
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0B1020]/60 p-0 sm:p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true">
+          <div className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl border border-[#E5E8F2] bg-white shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 pb-navy-hero px-4 sm:px-5 py-3.5 text-white">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#34D399] min-w-0">
+                <span className="size-2 shrink-0 rounded-full bg-[#34D399]" />
+                <span className="truncate text-white">Live Session · {session.alias} ({session.lang})</span>
               </div>
-              <span className="font-pro-mono shrink-0 text-sm font-semibold text-[#231B38]">{minsLeft.toFixed(0)}m left</span>
+              <span className="font-pro-mono shrink-0 text-sm font-semibold text-[#B8B0FF]">{minsLeft.toFixed(0)}m left</span>
             </div>
 
-            <div className="flex h-[min(50dvh,380px)] min-h-[220px] sm:h-72 flex-col gap-2.5 overflow-y-auto overscroll-contain bg-[#FAF6FB] p-3.5 sm:p-4">
+            <div className="flex h-[min(50dvh,380px)] min-h-[220px] sm:h-72 flex-col gap-2.5 overflow-y-auto overscroll-contain bg-[#F7F8FC] p-3.5 sm:p-4">
               {messages.length === 0 && (
-                <p className="my-auto text-center text-xs text-[#6B6285]">No messages yet — greet gently.</p>
+                <p className="my-auto text-center text-xs text-[#66708A]">No messages yet — greet gently.</p>
               )}
               {minsLeft <= 2 && !ended && (
-                <p className="rounded-md bg-[#FFFBEB] px-3 py-1.5 text-center text-xs text-[#B45309]">
+                <p className="rounded-lg bg-[#FFFBEB] px-3 py-1.5 text-center text-xs text-[#B45309]">
                   Wrap nudge: &ldquo;We have 2 min left. One small step for tomorrow?&rdquo;
                 </p>
               )}
               {messages.map((m) => (
                 <div
                   key={m.id}
-                  className={`max-w-[78%] rounded-xl px-3.5 py-2 text-sm ${
+                  className={`max-w-[78%] rounded-2xl px-3.5 py-2 text-sm ${
                     m.sender === 'listener'
-                      ? 'self-end bg-[#584787] text-white'
-                      : 'self-start border border-[#E8DFEE] bg-white text-[#231B38]'
+                      ? 'self-end rounded-br-sm pb-indigo-pill text-white'
+                      : 'self-start rounded-bl-sm border border-[#E5E8F2] bg-white text-[#12182D]'
                   }`}
                 >
                   {m.body}
@@ -1047,7 +1063,7 @@ export function ListenerDesk() {
             </div>
 
             {ended ? (
-              <div className="border-t border-[#E8DFEE] p-4 space-y-3">
+              <div className="border-t border-[#E5E8F2] p-4 space-y-3">
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-[#059669]">
                   <Check className="size-4" /> Session ended. Optional private end-note:
                 </p>
@@ -1055,28 +1071,28 @@ export function ListenerDesk() {
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Stored locally in your browser…"
-                  className="w-full rounded-lg border border-[#D8CBE6] bg-white p-2.5 text-xs outline-none focus:border-[#584787]"
+                  className="w-full rounded-xl border border-[#D6DCEB] bg-white p-2.5 text-xs outline-none focus:border-[#6C5CE7]"
                   rows={3}
                 />
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={closeSession}
-                    className="h-9 rounded-lg border border-[#D8CBE6] bg-white px-3.5 text-xs font-medium text-[#3B2D5C]"
+                    className="h-9 rounded-xl border border-[#D6DCEB] bg-white px-3.5 text-xs font-medium text-[#3B4461]"
                   >
                     Close
                   </button>
                   <button
                     type="button"
                     onClick={closeSession}
-                    className="h-9 rounded-lg bg-[#584787] px-4 text-xs font-medium text-white"
+                    className="h-9 rounded-xl pb-indigo-pill px-4 text-xs font-semibold text-white"
                   >
                     Save &amp; close
                   </button>
                 </div>
               </div>
             ) : (
-              <div className="border-t border-[#E8DFEE] p-4 space-y-3">
+              <div className="border-t border-[#E5E8F2] p-4 space-y-3">
                 <form
                   className="flex gap-2"
                   onSubmit={(e) => {
@@ -1087,7 +1103,7 @@ export function ListenerDesk() {
                   <button
                     type="button"
                     aria-label="Audio status"
-                    className="grid size-10 shrink-0 place-items-center rounded-lg border border-[#D8CBE6] bg-white text-[#52496B]"
+                    className="grid size-10 shrink-0 place-items-center rounded-xl border border-[#D6DCEB] bg-white text-[#4F5973]"
                   >
                     <Phone className="size-4" />
                   </button>
@@ -1096,17 +1112,17 @@ export function ListenerDesk() {
                     onChange={(e) => setDraft(e.target.value)}
                     placeholder="Write a supportive reply…"
                     maxLength={2000}
-                    className="h-10 flex-1 rounded-lg border border-[#D8CBE6] bg-white px-3 text-sm outline-none focus:border-[#584787]"
+                    className="h-10 flex-1 rounded-xl border border-[#D6DCEB] bg-white px-3 text-sm outline-none focus:border-[#6C5CE7]"
                   />
                   <button
                     type="submit"
-                    className="h-10 rounded-lg bg-[#584787] px-4 text-xs font-medium text-white hover:bg-[#473772]"
+                    className="h-10 rounded-xl pb-indigo-pill px-4 text-xs font-semibold text-white"
                   >
                     Send
                   </button>
                 </form>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#6B6285]">Listener, not doctor — no diagnosis/Rx</span>
+                  <span className="text-[#66708A]">Listener, not doctor — no diagnosis/Rx</span>
                   <button
                     type="button"
                     onClick={endSession}
