@@ -9,8 +9,17 @@
 import { API_BASE } from './api'
 
 const PRO_BASE = `${API_BASE.replace(/\/+$/, '')}/professionals`
+const HEALTH_URL = `${API_BASE.replace(/\/+$/, '')}/healthz`
 
 let memoryCsrfToken: string | null = null
+let lastRefreshFailedAt = 0
+let lastWarmPingAt = 0
+let meInFlight: Promise<PractitionerMeResponse> | null = null
+let recentMe: { data: PractitionerMeResponse; fetchedAt: number } | null = null
+
+const NEGATIVE_REFRESH_WINDOW_MS = 5000
+const WARM_PING_COOLDOWN_MS = 45000
+const RECENT_ME_TTL_MS = 3000
 
 function readCsrfCookie(): string | null {
   if (typeof document === 'undefined') return null
@@ -25,6 +34,24 @@ function getCsrfToken(): string | null {
   return readCsrfCookie() || memoryCsrfToken
 }
 
+export function resetProAuthMemo(): void {
+  lastRefreshFailedAt = 0
+  recentMe = null
+  meInFlight = null
+}
+
+/**
+ * Fire-and-forget warm-up ping to wake a cold-starting backend container (e.g. Render Free Tier)
+ * while the practitioner is reading the login or registration form.
+ */
+export function warmBackend(): void {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') return
+  const now = Date.now()
+  if (now - lastWarmPingAt < WARM_PING_COOLDOWN_MS) return
+  lastWarmPingAt = now
+  fetch(HEALTH_URL, { method: 'GET', cache: 'no-store', keepalive: true }).catch(() => {})
+}
+
 export class ProApiError extends Error {
   status: number
   code: string
@@ -32,6 +59,10 @@ export class ProApiError extends Error {
   attemptsRemaining?: number
   retryAfterSec?: number
   missingDocuments?: string[]
+  draftResumeAvailable?: boolean
+  channel?: 'email' | 'phone'
+  maskedTarget?: string
+  expiresInSec?: number
 
   constructor(
     message: string,
@@ -42,6 +73,10 @@ export class ProApiError extends Error {
       attemptsRemaining?: number
       retryAfterSec?: number
       missingDocuments?: string[]
+      draftResumeAvailable?: boolean
+      channel?: 'email' | 'phone'
+      maskedTarget?: string
+      expiresInSec?: number
     } = {},
   ) {
     super(message)
@@ -51,27 +86,45 @@ export class ProApiError extends Error {
     this.attemptsRemaining = extra.attemptsRemaining
     this.retryAfterSec = extra.retryAfterSec
     this.missingDocuments = extra.missingDocuments
+    this.draftResumeAvailable = extra.draftResumeAvailable
+    this.channel = extra.channel
+    this.maskedTarget = extra.maskedTarget
+    this.expiresInSec = extra.expiresInSec
   }
 }
 
 let refreshInFlight: Promise<boolean> | null = null
 
+export async function refreshProSession(): Promise<boolean> {
+  return tryRefreshSession()
+}
+
 async function tryRefreshSession(): Promise<boolean> {
+  if (Date.now() - lastRefreshFailedAt < NEGATIVE_REFRESH_WINDOW_MS) {
+    return false
+  }
   if (refreshInFlight) return refreshInFlight
   refreshInFlight = (async () => {
     try {
-      const res = await fetch(`${PRO_BASE}/refresh`, {
+      const res = await fetchWithTimeout(`${PRO_BASE}/refresh`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
       })
-      if (!res.ok) return false
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          lastRefreshFailedAt = Date.now()
+        }
+        return false
+      }
       const payload = await res.json().catch(() => ({}))
       if (payload?.data?.csrfToken) {
         memoryCsrfToken = payload.data.csrfToken
       }
-      return Boolean(payload?.success)
+      const ok = Boolean(payload?.success)
+      if (!ok) lastRefreshFailedAt = Date.now()
+      return ok
     } catch {
       return false
     } finally {
@@ -81,19 +134,61 @@ async function tryRefreshSession(): Promise<boolean> {
   return refreshInFlight
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs?: number,
+): Promise<Response> {
+  if (!timeoutMs || timeoutMs <= 0 || typeof AbortController === 'undefined') {
+    return fetch(url, init)
+  }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new ProApiError(
+        'Server is taking longer than expected to wake up. Please try again in a moment.',
+        504,
+        'REQUEST_TIMEOUT',
+      )
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export type ProConditionalFetchResult<T> =
+  | { status: 'not_modified'; etag: string | null }
+  | { status: 'modified'; data: T; etag: string | null }
+
 const NO_REFRESH_PATHS = new Set([
   '/login/send-otp',
   '/login/verify-otp',
+  '/login/password',
+  '/password/forgot/send-otp',
+  '/password/forgot/verify-otp',
+  '/password/forgot/complete',
   '/refresh',
   '/register/personal',
+  '/register/draft/resume/send-otp',
+  '/register/draft/resume/verify',
 ])
 
-async function proFetch<T>(path: string, opts: RequestInit = {}, retried = false): Promise<T> {
-  const method = (opts.method || 'GET').toUpperCase()
-  const isFormData = typeof FormData !== 'undefined' && opts.body instanceof FormData
+interface ProFetchOptions extends RequestInit {
+  timeoutMs?: number
+  skipRefresh?: boolean
+}
+
+async function proFetch<T>(path: string, opts: ProFetchOptions = {}, retried = false): Promise<T> {
+  const { timeoutMs, skipRefresh, ...fetchOpts } = opts
+  const method = (fetchOpts.method || 'GET').toUpperCase()
+  const isFormData = typeof FormData !== 'undefined' && fetchOpts.body instanceof FormData
   const headers: Record<string, string> = {
-    ...(!isFormData && opts.body ? { 'Content-Type': 'application/json' } : {}),
-    ...((opts.headers as Record<string, string>) || {}),
+    ...(!isFormData && fetchOpts.body ? { 'Content-Type': 'application/json' } : {}),
+    ...((fetchOpts.headers as Record<string, string>) || {}),
   }
 
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
@@ -101,14 +196,18 @@ async function proFetch<T>(path: string, opts: RequestInit = {}, retried = false
     if (csrf) headers['X-CSRF-Token'] = csrf
   }
 
-  const res = await fetch(`${PRO_BASE}${path}`, {
-    ...opts,
-    method,
-    credentials: 'include',
-    headers,
-  })
+  const res = await fetchWithTimeout(
+    `${PRO_BASE}${path}`,
+    {
+      ...fetchOpts,
+      method,
+      credentials: 'include',
+      headers,
+    },
+    timeoutMs,
+  )
 
-  if (res.status === 401 && !retried && !NO_REFRESH_PATHS.has(path)) {
+  if (res.status === 401 && !retried && !skipRefresh && !NO_REFRESH_PATHS.has(path)) {
     const refreshed = await tryRefreshSession()
     if (refreshed) {
       return proFetch<T>(path, opts, true)
@@ -133,6 +232,10 @@ async function proFetch<T>(path: string, opts: RequestInit = {}, retried = false
       attemptsRemaining: errObj.attemptsRemaining,
       retryAfterSec: errObj.retryAfterSec,
       missingDocuments: errObj.missingDocuments,
+      draftResumeAvailable: errObj.draftResumeAvailable,
+      channel: errObj.channel,
+      maskedTarget: errObj.maskedTarget,
+      expiresInSec: errObj.expiresInSec,
     })
   }
 
@@ -140,6 +243,62 @@ async function proFetch<T>(path: string, opts: RequestInit = {}, retried = false
     memoryCsrfToken = payload.data.csrfToken
   }
   return payload.data as T
+}
+
+async function proFetchConditional<T>(
+  path: string,
+  etag?: string | null,
+  opts: { timeoutMs?: number; skipRefresh?: boolean } = {},
+  retried = false,
+): Promise<ProConditionalFetchResult<T>> {
+  const headers: Record<string, string> = {}
+  if (etag) {
+    headers['If-None-Match'] = etag
+  }
+
+  const res = await fetchWithTimeout(
+    `${PRO_BASE}${path}`,
+    {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers,
+    },
+    opts.timeoutMs,
+  )
+
+  if (res.status === 401 && !retried && !opts.skipRefresh && !NO_REFRESH_PATHS.has(path)) {
+    const refreshed = await tryRefreshSession()
+    if (refreshed) {
+      return proFetchConditional<T>(path, etag, opts, true)
+    }
+  }
+
+  const nextEtag = res.headers.get('etag') || etag || null
+  if (res.status === 304) {
+    return { status: 'not_modified', etag: nextEtag }
+  }
+
+  const payload = await res.json().catch(() => ({}))
+  if (!res.ok || payload?.success === false) {
+    const errObj = payload?.error || {}
+    throw new ProApiError(
+      errObj.message || `Request failed (${res.status})`,
+      res.status,
+      errObj.code || 'REQUEST_FAILED',
+      {
+        fields: errObj.fields,
+        attemptsRemaining: errObj.attemptsRemaining,
+        retryAfterSec: errObj.retryAfterSec,
+        missingDocuments: errObj.missingDocuments,
+      },
+    )
+  }
+
+  if (payload?.data?.csrfToken) {
+    memoryCsrfToken = payload.data.csrfToken
+  }
+  return { status: 'modified', data: payload.data as T, etag: nextEtag }
 }
 
 export type StatutoryGroup = 'NMC' | 'RCI' | 'NCAHP_OR_ALLIED' | 'STUDENT_SUPERVISED'
@@ -161,6 +320,7 @@ export interface UploadedDocMeta {
   remoteKey?: string
   sha256Preview?: string
   processingStatus?: string
+  processingError?: string | null
 }
 
 export interface ProfessionalPersonalStep {
@@ -195,7 +355,7 @@ export interface ProfessionalPracticeStep {
   focusAreas: string[]
   modality: 'online' | 'offline' | 'at_home' | 'online_chat_audio' | 'online_video' | 'in_person' | 'hybrid'
   practitionerTier?: 'psychologist' | 'psychologist_gold'
-  serviceModes?: ('online' | 'offline' | 'at_home')[]
+  serviceModes?: ('online' | 'offline' | 'hybrid' | 'at_home')[]
   atHomeSurchargeInr?: number
   sessionFeeInr: number
   statutoryGroup: StatutoryGroup
@@ -262,6 +422,8 @@ export interface PractitionerMeResponse {
   accountId: string
   role: string
   accountStatus: 'pending' | 'provisional' | 'active' | 'suspended' | 'deactivated'
+  hasPassword?: boolean
+  authProvider?: 'otp_only' | 'password' | 'google'
   temporaryLoginId: string | null
   provisionalWorkspaceId: string | null
   applicationId: string | null
@@ -300,7 +462,7 @@ export interface PractitionerMeResponse {
     practitionerTier?: 'psychologist' | 'psychologist_gold'
     tierLabel?: string
     isPremiumEligible?: boolean
-    serviceModes?: ('online' | 'offline' | 'at_home')[]
+    serviceModes?: ('online' | 'offline' | 'hybrid' | 'at_home')[]
     atHomeSurchargeInr?: number
     sessionFeeInr: number | null
     optInTalkNow: boolean
@@ -401,8 +563,12 @@ export function resolveStatutoryRequirement(category: string, isStudent: boolean
 
 export interface PractitionerDraftResponse {
   draftId: string
+  temporary?: boolean
   accountStatus?: string
   verificationStage: string
+  currentStep?: number | null
+  expiresAtIso?: string | null
+  updatedAt?: string | null
   applicationId?: string | null
   provisionalWorkspaceId?: string | null
   latestFeedback?: string | null
@@ -442,7 +608,7 @@ export interface PractitionerDraftResponse {
     therapeuticApproaches: string[]
     modality: 'online' | 'offline' | 'at_home' | 'online_chat_audio' | 'online_video' | 'in_person' | 'hybrid'
     practitionerTier?: 'psychologist' | 'psychologist_gold'
-    serviceModes?: ('online' | 'offline' | 'at_home')[]
+    serviceModes?: ('online' | 'offline' | 'hybrid' | 'at_home')[]
     atHomeSurchargeInr?: number
     sessionFeeInr: number
     optInTalkNowFreeQueue: boolean
@@ -459,6 +625,10 @@ export interface PractitionerDraftResponse {
     practiceAddress: AddressBlock | null
     payoutUpiOrBankNote: string
   } | null
+  compliance?: {
+    acceptedGoodStandingNoSanctions: boolean
+    acceptedIndianTelehealthAndDpdp: boolean
+  } | null
   verification: ProfessionalVerificationState
   documents: {
     id: string
@@ -469,6 +639,7 @@ export interface PractitionerDraftResponse {
     storageAddress: string | null
     sha256Checksum: string | null
     processingStatus: string
+    processingError?: string | null
     reviewStatus?: string
     rejectionNote?: string | null
   }[]
@@ -476,11 +647,13 @@ export interface PractitionerDraftResponse {
 
 export const professionalRegistrationApi = {
   /**
-   * Step 1: Save or resume practitioner draft in PostgreSQL (`accounts` + `practitioner_profiles`)
+   * Step 1: Save or update temporary practitioner registration draft in Redis (not committed to PostgreSQL until final submit)
    */
   async checkAndSavePersonalStep(personal: ProfessionalPersonalStep): Promise<{
     draftId: string
     resumed: boolean
+    temporary?: boolean
+    expiresAtIso?: string | null
     verification: ProfessionalVerificationState
     folderPreview: string
     maskedPhone: string | null
@@ -504,11 +677,109 @@ export const professionalRegistrationApi = {
   },
 
   /**
+   * Auto-save Steps 3-5 progress to temporary Redis draft (48h TTL, zero PostgreSQL writes until submit)
+   */
+  async saveDraftProgress(
+    payload: {
+      currentStep?: number
+      practice?: Partial<ProfessionalPracticeStep> | null
+      addresses?: Partial<ProfessionalAddressStep> | null
+      compliance?: {
+        acceptedGoodStandingNoSanctions: boolean
+        acceptedIndianTelehealthAndDpdp: boolean
+      }
+    },
+    opts: { keepalive?: boolean } = {},
+  ): Promise<{
+    draftId: string
+    saved: boolean
+    temporary: boolean
+    currentStep: number
+    updatedAt: string
+    expiresAtIso: string | null
+  }> {
+    return proFetch('/register/draft', {
+      method: 'PUT',
+      keepalive: opts.keepalive,
+      skipRefresh: true,
+      body: JSON.stringify(payload),
+    })
+  },
+
+  /**
+   * Send OTP + magic link to resume a saved temporary draft (after accidental logoff / new browser)
+   */
+  async sendResumeDraftOtp(params: {
+    identifier: string
+    channel?: 'email' | 'phone'
+  }): Promise<{
+    channel: 'email' | 'phone'
+    maskedTarget: string
+    expiresInSec: number
+    resendAfterSec: number
+    deliveryMode: string
+    provider: string
+    verificationLinkSent?: boolean
+    isDraftResume: boolean
+    verificationStage: string
+    expiresAtIso?: string | null
+    note?: string
+    devOtp?: string
+  }> {
+    return proFetch('/register/draft/resume/send-otp', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    })
+  },
+
+  /**
+   * Verify resume OTP -> sets HttpOnly onboarding cookie for the saved temporary draft
+   */
+  async verifyResumeDraftOtp(params: {
+    identifier: string
+    code: string
+    channel?: 'email' | 'phone'
+  }): Promise<{
+    resumed: boolean
+    isDraftResume: boolean
+    draftId: string
+    verificationStage: string
+    currentStep: number
+    expiresAtIso: string | null
+  }> {
+    return proFetch('/register/draft/resume/verify', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    })
+  },
+
+  /**
+   * Discard / withdraw an unsubmitted temporary draft (releases temp email/phone hold immediately)
+   */
+  async discardDraft(): Promise<{ withdrawn: boolean; filesRemoved: boolean; temporary?: boolean }> {
+    return proFetch('/application', {
+      method: 'DELETE',
+      skipRefresh: true,
+    })
+  },
+
+  /**
    * Read current draft status (also picks up email verification if user clicked the email link,
    * and returns saved form fields for seamless draft resume & changes_requested editing)
    */
-  async getDraft(): Promise<PractitionerDraftResponse> {
-    return proFetch('/register/draft')
+  async getDraft(opts: { timeoutMs?: number; skipRefresh?: boolean } = {}): Promise<PractitionerDraftResponse> {
+    return proFetch('/register/draft', {
+      timeoutMs: opts.timeoutMs,
+      skipRefresh: opts.skipRefresh,
+    })
+  },
+
+  async getDraftConditional(
+    etag?: string | null,
+    opts: { timeoutMs?: number; skipRefresh?: boolean } = {},
+  ): Promise<ProConditionalFetchResult<PractitionerDraftResponse>> {
+    const effectiveEtag = etag && getCsrfToken() ? etag : null
+    return proFetchConditional<PractitionerDraftResponse>('/register/draft', effectiveEtag, opts)
   },
 
   /**
@@ -585,6 +856,7 @@ export const professionalRegistrationApi = {
         sha256Checksum: string | null
         storageAddress: string | null
         processingStatus: string
+        processingError?: string | null
       }
     }>('/documents/upload', {
       method: 'POST',
@@ -601,6 +873,7 @@ export const professionalRegistrationApi = {
       remoteKey: doc.storageAddress || undefined,
       sha256Preview: doc.sha256Checksum ? doc.sha256Checksum.slice(0, 12) : undefined,
       processingStatus: doc.processingStatus,
+      processingError: doc.processingError ?? null,
     }
   },
 
@@ -617,6 +890,7 @@ export const professionalRegistrationApi = {
    * Step 5B: Atomically submit verified application -> saves in PostgreSQL, issues Temporary Login ID
    */
   async submitApplication(payload: ProfessionalRegistrationPayload): Promise<ProfessionalApplicationReceipt> {
+    resetProAuthMemo()
     return proFetch('/register/submit', {
       method: 'POST',
       body: JSON.stringify({
@@ -628,6 +902,101 @@ export const professionalRegistrationApi = {
           acceptedIndianTelehealthAndDpdp: payload.compliance.acceptedIndianTelehealthAndDpdp,
         },
       }),
+    })
+  },
+
+  /**
+   * Sign in with Temporary Login ID (PB-PROV-XXXXXX), Email, or Mobile + Password (default)
+   */
+  async loginWithPassword(params: {
+    identifier: string
+    password: string
+  }): Promise<{
+    user: {
+      accountId: string
+      fullLegalName: string
+      accountStatus: string
+      hasPassword: boolean
+      temporaryLoginId: string | null
+      verificationStage: string
+    }
+  }> {
+    resetProAuthMemo()
+    return proFetch('/login/password', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    })
+  },
+
+  /**
+   * Forgot / First-time Set Password Step 1: Send 6-digit OTP stored in Redis
+   */
+  async sendForgotPasswordOtp(params: {
+    identifier: string
+    channel?: 'email' | 'phone'
+  }): Promise<{
+    channel: 'email' | 'phone'
+    maskedTarget: string
+    expiresInSec: number
+    resendAfterSec: number
+    deliveryMode: string
+    provider: string
+    temporaryLoginId: string | null
+    verificationStage: string
+    hasPassword: boolean
+    note?: string
+    devOtp?: string
+  }> {
+    return proFetch('/password/forgot/send-otp', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    })
+  },
+
+  /**
+   * Forgot / First-time Set Password Step 2: Verify OTP via Redis -> issues single-use resetToken
+   */
+  async verifyForgotPasswordOtp(params: {
+    identifier: string
+    code: string
+    channel?: 'email' | 'phone'
+  }): Promise<{
+    verified: boolean
+    resetToken: string
+    expiresInSec: number
+    hasPassword: boolean
+    channel: 'email' | 'phone'
+    maskedTarget: string
+  }> {
+    return proFetch('/password/forgot/verify-otp', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    })
+  },
+
+  /**
+   * Forgot / First-time Set Password Step 3: Set password using Redis resetToken & sign in
+   */
+  async completeForgotPassword(params: {
+    resetToken: string
+    newPassword: string
+    confirmPassword: string
+  }): Promise<{
+    passwordSet: boolean
+    hadPassword: boolean
+    user: {
+      accountId: string
+      fullLegalName: string
+      accountStatus: string
+      hasPassword: boolean
+      temporaryLoginId: string | null
+      verificationStage: string
+    }
+  }> {
+    resetProAuthMemo()
+    return proFetch('/password/forgot/complete', {
+      method: 'POST',
+      body: JSON.stringify(params),
     })
   },
 
@@ -646,7 +1015,11 @@ export const professionalRegistrationApi = {
     provider: string
     temporaryLoginId: string | null
     verificationStage: string
+    isDraftResume?: boolean
+    verificationLinkSent?: boolean
+    expiresAtIso?: string | null
     note?: string
+    devOtp?: string
   }> {
     return proFetch('/login/send-otp', {
       method: 'POST',
@@ -655,21 +1028,26 @@ export const professionalRegistrationApi = {
   },
 
   /**
-   * Verify sign-in OTP -> sets HttpOnly practitioner session cookies
+   * Verify sign-in OTP -> sets HttpOnly practitioner session cookies (or onboarding cookies for saved draft resume)
    */
   async verifyLoginOtp(params: {
     identifier: string
     code: string
     channel?: 'email' | 'phone'
   }): Promise<{
+    isDraftResume?: boolean
+    draftId?: string
+    currentStep?: number
     user: {
       accountId: string
       fullLegalName: string
       accountStatus: string
+      hasPassword?: boolean
       temporaryLoginId: string | null
       verificationStage: string
     }
   }> {
+    resetProAuthMemo()
     return proFetch('/login/verify-otp', {
       method: 'POST',
       body: JSON.stringify(params),
@@ -677,10 +1055,62 @@ export const professionalRegistrationApi = {
   },
 
   /**
-   * Fetch authenticated practitioner profile, verification status & capabilities
+   * Authenticated Settings: Set password for the first time or change existing password
    */
-  async getMe(): Promise<PractitionerMeResponse> {
-    return proFetch('/me')
+  async setMyPassword(params: {
+    currentPassword?: string
+    newPassword: string
+    confirmPassword: string
+  }): Promise<{
+    passwordSet: boolean
+    hadPassword: boolean
+    hasPassword: boolean
+    message: string
+  }> {
+    recentMe = null
+    return proFetch('/me/password', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    })
+  },
+
+  /**
+   * Fetch authenticated practitioner profile, verification status & capabilities
+   * Deduplicates concurrent calls and avoids redundant re-fetches across route handoffs.
+   */
+  async getMe(opts: { force?: boolean; timeoutMs?: number } = {}): Promise<PractitionerMeResponse> {
+    if (!opts.force && recentMe && Date.now() - recentMe.fetchedAt < RECENT_ME_TTL_MS) {
+      return recentMe.data
+    }
+    if (!opts.force && meInFlight) {
+      return meInFlight
+    }
+    const req = proFetch<PractitionerMeResponse>('/me', { timeoutMs: opts.timeoutMs })
+      .then((data) => {
+        recentMe = { data, fetchedAt: Date.now() }
+        return data
+      })
+      .finally(() => {
+        if (meInFlight === req) meInFlight = null
+      })
+    meInFlight = req
+    return req
+  },
+
+  /**
+   * Conditional ETag sync (`If-None-Match` -> `304 Not Modified`) for instant workspace revalidation.
+   */
+  async getMeConditional(
+    etag?: string | null,
+    opts: { timeoutMs?: number } = {},
+  ): Promise<ProConditionalFetchResult<PractitionerMeResponse>> {
+    // Only send If-None-Match when CSRF token is already available; otherwise hydrate CSRF once.
+    const effectiveEtag = etag && getCsrfToken() ? etag : null
+    const res = await proFetchConditional<PractitionerMeResponse>('/me', effectiveEtag, opts)
+    if (res.status === 'modified') {
+      recentMe = { data: res.data, fetchedAt: Date.now() }
+    }
+    return res
   },
 
   /**
@@ -689,6 +1119,7 @@ export const professionalRegistrationApi = {
   async updateAvailability(
     availabilityMode: 'offline' | 'available' | 'scheduled_only' | 'paused' | 'full',
   ): Promise<{ availabilityMode: string }> {
+    recentMe = null
     return proFetch('/me/availability', {
       method: 'PATCH',
       body: JSON.stringify({ availabilityMode }),
@@ -704,6 +1135,7 @@ export const professionalRegistrationApi = {
       body: JSON.stringify({}),
     })
     memoryCsrfToken = null
+    resetProAuthMemo()
     return res
   },
 }

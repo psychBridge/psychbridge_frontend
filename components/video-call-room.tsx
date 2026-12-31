@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   AlertCircle,
@@ -17,6 +17,15 @@ import {
   VideoOff,
 } from 'lucide-react'
 import { bookingApi, type VideoRoomInfo } from '@/lib/booking-api'
+import {
+  clearSeekerPrivateCache,
+  readVideoRoomCache,
+  reconcileVideoRoom,
+  removeVideoRoomCache,
+  touchVideoRoomEtag,
+} from '@/lib/seeker-local-cache'
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
 interface VideoCallRoomProps {
   roomId: string
@@ -51,22 +60,49 @@ export default function VideoCallRoom({ roomId }: VideoCallRoomProps) {
     }
   }, [])
 
+  useIsomorphicLayoutEffect(() => {
+    const cached = readVideoRoomCache(roomId)
+    if (cached?.data) {
+      setRoom(cached.data)
+      setLoading(false)
+    }
+  }, [roomId])
+
   useEffect(() => {
     let cancelled = false
+    const cached = readVideoRoomCache(roomId)
+
     async function loadRoom() {
-      setLoading(true)
+      if (!cached?.data) {
+        setLoading(true)
+      }
       setError('')
       setAuthNeeded(false)
       try {
-        const data = await bookingApi.getVideoRoom(roomId)
-        if (!cancelled) setRoom(data)
+        const res = await bookingApi.getVideoRoomConditional(roomId, cached?.etag)
+        if (cancelled) return
+        if (res.status === 'not_modified') {
+          touchVideoRoomEtag(roomId, res.etag)
+          return
+        }
+        const diff = reconcileVideoRoom(roomId, res.data, res.etag)
+        if (!cached?.data || diff.changed) {
+          setRoom(diff.value)
+        }
       } catch (e) {
         if (!cancelled) {
           const errObj = e as { status?: number; message?: string }
-          if (errObj.status === 401) {
-            setAuthNeeded(true)
+          if (errObj.status === 401 || errObj.status === 403 || errObj.status === 404) {
+            removeVideoRoomCache(roomId)
+            if (errObj.status === 401) {
+              clearSeekerPrivateCache()
+              setAuthNeeded(true)
+            }
+            setRoom(null)
+            setError(errObj.message || 'Unable to access this video consultation room.')
+          } else if (!cached?.data) {
+            setError(errObj.message || 'Unable to access this video consultation room.')
           }
-          setError(errObj.message || 'Unable to access this video consultation room.')
         }
       } finally {
         if (!cancelled) setLoading(false)
@@ -163,18 +199,18 @@ export default function VideoCallRoom({ roomId }: VideoCallRoomProps) {
           </span>
           <h1 className="font-editorial text-2xl font-semibold text-[#231B38]">Consultation Room Unavailable</h1>
           <p className="text-sm text-[#52496B]">{error}</p>
-          <div className="flex flex-wrap justify-center gap-2.5 pt-2">
+          <div className="flex flex-col sm:flex-row flex-wrap justify-center gap-2.5 pt-2">
             {authNeeded && (
               <Link
                 href={`/login?next=${encodeURIComponent(`/video-call/${roomId}`)}`}
-                className="inline-flex h-10 items-center rounded-xl bg-[#584787] px-4 text-xs font-semibold text-white hover:bg-[#473772] no-underline"
+                className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[#584787] px-4 text-xs font-semibold text-white hover:bg-[#473772] no-underline"
               >
                 Sign in to join room
               </Link>
             )}
             <Link
               href="/seeker"
-              className="inline-flex h-10 items-center rounded-xl border border-[#D4CBE6] bg-white px-4 text-xs font-medium text-[#231B38] hover:bg-[#F5F1FC] no-underline"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-[#D4CBE6] bg-white px-4 text-xs font-medium text-[#231B38] hover:bg-[#F5F1FC] no-underline"
             >
               Return to Portal
             </Link>
@@ -189,12 +225,12 @@ export default function VideoCallRoom({ roomId }: VideoCallRoomProps) {
   return (
     <div className="min-h-dvh bg-[#171126] text-white flex flex-col">
       {/* Header */}
-      <header className="sticky top-0 z-20 border-b border-white/10 bg-[#221938]/95 px-3.5 sm:px-6 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 sm:h-15 max-w-6xl items-center justify-between gap-2 sm:gap-4">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+      <header className="sticky top-0 z-20 border-b border-white/10 bg-[#221938]/95 px-3 sm:px-6 py-1.5 backdrop-blur-sm">
+        <div className="mx-auto flex min-h-13 sm:min-h-14 max-w-6xl items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <img src="/psycbridge-logo.png" alt="psycBridge" width={30} height={30} className="size-7.5 shrink-0 rounded-lg object-cover" />
             <div className="min-w-0">
-              <strong className="block truncate text-xs sm:text-sm font-semibold leading-tight">psycBridge Video Room</strong>
+              <strong className="block truncate text-xs sm:text-sm font-semibold leading-tight">psycBridge Video</strong>
               <span className="block truncate font-pro-mono text-[10px] sm:text-[11px] text-[#C8B6F6]">{room.roomId}</span>
             </div>
           </div>
@@ -206,14 +242,14 @@ export default function VideoCallRoom({ roomId }: VideoCallRoomProps) {
             <button
               type="button"
               onClick={() => void handleCopy()}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-2.5 sm:px-3 font-medium text-white hover:bg-white/10"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 font-medium text-white hover:bg-white/10"
             >
               {copied ? <Check className="size-3.5 text-[#C8B6F6]" /> : <Copy className="size-3.5" />}
               <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
             <Link
               href={returnHref}
-              className="inline-flex h-8.5 items-center rounded-xl border border-white/15 bg-white/5 px-2.5 sm:px-3 font-medium text-[#D5CCE8] hover:bg-white/10 no-underline"
+              className="inline-flex min-h-10 items-center rounded-xl border border-white/15 bg-white/5 px-3 font-medium text-[#D5CCE8] hover:bg-white/10 no-underline"
             >
               Exit
             </Link>
@@ -303,11 +339,11 @@ export default function VideoCallRoom({ roomId }: VideoCallRoomProps) {
 
           {/* Call Controls Bar */}
           {inCall && (
-            <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 rounded-2xl border border-white/10 bg-[#221938] px-3 sm:px-5 py-3">
+            <div className="grid grid-cols-2 min-[400px]:flex min-[400px]:flex-wrap items-center justify-center gap-2.5 sm:gap-3 rounded-2xl border border-white/10 bg-[#221938] p-3 sm:px-5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3">
               <button
                 type="button"
                 onClick={toggleMic}
-                className={`inline-flex h-11 flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl px-3.5 sm:px-4 text-xs font-semibold ${
+                className={`inline-flex min-h-12 min-[400px]:flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl px-3.5 sm:px-4 text-xs font-semibold ${
                   micOn ? 'bg-white/10 text-white hover:bg-white/15' : 'bg-red-500/20 text-red-300 border border-red-400/40'
                 }`}
               >
@@ -317,7 +353,7 @@ export default function VideoCallRoom({ roomId }: VideoCallRoomProps) {
               <button
                 type="button"
                 onClick={toggleCam}
-                className={`inline-flex h-11 flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl px-3.5 sm:px-4 text-xs font-semibold ${
+                className={`inline-flex min-h-12 min-[400px]:flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl px-3.5 sm:px-4 text-xs font-semibold ${
                   camOn ? 'bg-white/10 text-white hover:bg-white/15' : 'bg-red-500/20 text-red-300 border border-red-400/40'
                 }`}
               >
@@ -327,7 +363,7 @@ export default function VideoCallRoom({ roomId }: VideoCallRoomProps) {
               <button
                 type="button"
                 onClick={handleEndCall}
-                className="inline-flex h-11 flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#DC2626] px-4 sm:px-5 text-xs font-semibold text-white hover:bg-[#B91C1C]"
+                className="col-span-2 min-[400px]:col-span-1 inline-flex min-h-12 min-[400px]:flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#DC2626] px-4 sm:px-5 text-xs font-semibold text-white hover:bg-[#B91C1C]"
               >
                 <PhoneOff className="size-4" /> End Call
               </button>

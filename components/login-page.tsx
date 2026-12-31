@@ -11,11 +11,23 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import GoogleSignInButton from '@/components/google-signin-button'
 import OtpBoxes from '@/components/otp-boxes'
 import { getDeviceUuid } from '@/lib/api'
-import { getOAuthErrorMessage, seekerApi } from '@/lib/seeker-api'
+import { getOAuthErrorMessage, seekerApi, SeekerApiError } from '@/lib/seeker-api'
+import {
+  clearSeekerPrivateCache,
+  patchSeekerProfileCache,
+  readGoogleStatusCache,
+  readSeekerProfileCache,
+  reconcileGoogleStatus,
+  reconcileSeekerProfile,
+  touchGoogleStatusEtag,
+  touchSeekerProfileEtag,
+} from '@/lib/seeker-local-cache'
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
 function safeUserNextPath(raw: string | null): string {
   if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return '/seeker'
@@ -33,7 +45,6 @@ export default function LoginPage() {
   const [nextParam, setNextParam] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
   const [googleConfigured, setGoogleConfigured] = useState<boolean | null>(null)
-  const [checkingExisting, setCheckingExisting] = useState(true)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -46,6 +57,13 @@ export default function LoginPage() {
   const [devOtp, setDevOtp] = useState('')
   const [digits, setDigits] = useState<string[]>(Array(6).fill(''))
   const [resendIn, setResendIn] = useState(0)
+
+  useIsomorphicLayoutEffect(() => {
+    const cachedGoogle = readGoogleStatusCache()
+    if (cachedGoogle?.data) {
+      setGoogleConfigured(cachedGoogle.data.configured)
+    }
+  }, [])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -61,30 +79,45 @@ export default function LoginPage() {
     }
 
     let cancelled = false
+    const cachedGoogle = readGoogleStatusCache()
     seekerApi
-      .getGoogleStatus()
-      .then((status) => {
-        if (!cancelled) setGoogleConfigured(status.configured)
+      .getGoogleStatusConditional(cachedGoogle?.etag)
+      .then((res) => {
+        if (cancelled) return
+        if (res.status === 'not_modified') {
+          touchGoogleStatusEtag(res.etag)
+          return
+        }
+        const diff = reconcileGoogleStatus(res.data, res.etag)
+        if (!cachedGoogle || diff.changedFields.includes('configured')) {
+          setGoogleConfigured(diff.value.configured)
+        }
       })
       .catch(() => {
-        // Leave unknown so button remains clickable
+        // Leave cached or unknown so button remains clickable
       })
 
     async function checkExistingUserSession() {
-      if (oauthError) {
-        if (!cancelled) setCheckingExisting(false)
-        return
-      }
+      if (oauthError) return
+      const cachedMe = readSeekerProfileCache()
       try {
-        const seeker = await seekerApi.getMe()
-        if (!cancelled && seeker) {
-          router.replace(safeUserNextPath(rawNext))
+        const res = await seekerApi.getMeConditional(cachedMe?.etag)
+        if (cancelled) return
+        if (res.status === 'not_modified') {
+          touchSeekerProfileEtag(res.etag)
+          if (cachedMe?.data) {
+            router.replace(safeUserNextPath(rawNext))
+          }
           return
         }
-      } catch {
-        // No active user session — display sign-in form
-      } finally {
-        if (!cancelled) setCheckingExisting(false)
+        const diff = reconcileSeekerProfile(res.data, res.etag)
+        if (diff.value) {
+          router.replace(safeUserNextPath(rawNext))
+        }
+      } catch (e) {
+        if (e instanceof SeekerApiError && (e.status === 401 || e.status === 403)) {
+          clearSeekerPrivateCache()
+        }
       }
     }
 
@@ -140,11 +173,14 @@ export default function LoginPage() {
     setErr('')
     try {
       const deviceUuid = getDeviceUuid()
-      await seekerApi.verifyLoginOtp({
+      const verified = await seekerApi.verifyLoginOtp({
         identifier: identifier.trim(),
         code,
         deviceUuid: deviceUuid && deviceUuid !== 'ssr' ? deviceUuid : undefined,
       })
+      if (verified?.user) {
+        patchSeekerProfileCache(verified.user)
+      }
       setStage('granted')
       router.replace(safeUserNextPath(nextParam))
     } catch (e) {
@@ -155,37 +191,26 @@ export default function LoginPage() {
     }
   }
 
-  if (checkingExisting) {
-    return (
-      <div className="min-h-dvh lavender-paper-bg text-[#231B38] grid place-items-center px-4">
-        <div className="flex items-center gap-2 text-sm text-[#52496B]">
-          <Loader2 className="size-4 animate-spin text-[#584787]" />
-          <span>Checking active session…</span>
-        </div>
-      </div>
-    )
-  }
-
   const phoneMode = looksLikePhone(identifier)
 
   return (
     <div className="min-h-dvh lavender-paper-bg text-[#231B38] flex flex-col">
       {/* Top 24x7 Crisis Strip */}
-      <div className="border-b border-[#DFD6F1] bg-[#EDE7F8] px-3 py-1.5 text-center text-[11px] font-medium text-[#362857]">
+      <div className="border-b border-[#DFD6F1] bg-[#EDE7F8] px-3 py-1 text-center text-[11px] font-medium text-[#362857]">
         <a
           href="tel:14416"
-          className="inline-flex items-center justify-center gap-1.5 text-[#362857] no-underline hover:text-[#231B38]"
+          className="inline-flex min-h-10 items-center justify-center gap-1.5 py-1 text-[#362857] no-underline hover:text-[#231B38]"
         >
           <PhoneCall className="size-3 shrink-0 text-[#584787]" />
           <span>
-            In immediate crisis? Call <strong className="font-semibold">Tele-MANAS 24×7 (14416)</strong>
+            In crisis? Call <strong className="font-semibold whitespace-nowrap">Tele-MANAS 24×7 (14416)</strong>
           </span>
         </a>
       </div>
 
-      <header className="sticky top-0 z-20 border-b border-[#E6E0F3] bg-[#F8F6FC]/92 backdrop-blur-md">
-        <div className="mx-auto flex h-14 sm:h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-          <Link href="/" className="flex items-center gap-2.5 text-[#231B38] no-underline min-w-0">
+      <header className="sticky top-0 z-20 border-b border-[#E6E0F3] bg-[#F8F6FC]/95 backdrop-blur-md">
+        <div className="mx-auto flex min-h-14 sm:min-h-16 max-w-6xl items-center justify-between gap-2.5 px-3.5 sm:px-6 py-1.5">
+          <Link href="/" className="flex min-h-11 items-center gap-2 sm:gap-2.5 text-[#231B38] no-underline min-w-0">
             <img
               src="/psycbridge-logo.png"
               alt="psycBridge"
@@ -201,15 +226,15 @@ export default function LoginPage() {
 
           <Link
             href="/seeker"
-            className="inline-flex h-9 shrink-0 items-center rounded-xl border border-[#D4C6EE] bg-white px-3 text-xs font-semibold text-[#4D3C7A] hover:bg-[#F2EEFA] no-underline"
+            className="inline-flex min-h-10.5 shrink-0 items-center whitespace-nowrap rounded-xl border border-[#D4C6EE] bg-white px-3.5 text-xs font-semibold text-[#4D3C7A] hover:bg-[#F2EEFA] no-underline"
           >
             Talk anonymously
           </Link>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-6 sm:py-10">
-        <div className="rounded-3xl border border-[#E5DFF2] bg-white/95 p-6 sm:p-8 shadow-[0_12px_34px_rgba(59,45,92,0.08)]">
+      <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-3.5 sm:px-4 py-5 sm:py-10">
+        <div className="rounded-3xl border border-[#E5DFF2] bg-white/95 p-5 sm:p-8 shadow-[0_12px_34px_rgba(59,45,92,0.08)]">
           <p className="font-pro-mono text-[10.5px] font-semibold uppercase tracking-wider text-[#584787]">
             Private Client Access
           </p>
@@ -270,10 +295,10 @@ export default function LoginPage() {
                 >
                   {busy ? 'Verifying…' : 'Verify & Sign in'} <ArrowRight className="size-4" />
                 </button>
-                <div className="flex items-center justify-between pt-1 text-xs">
+                <div className="flex items-center justify-between gap-2 pt-1 text-xs">
                   <button
                     type="button"
-                    className="text-[#6B6285] hover:text-[#231B38]"
+                    className="inline-flex min-h-10 items-center px-1 text-[#6B6285] hover:text-[#231B38]"
                     onClick={() => {
                       setStage('input')
                       setErr('')
@@ -282,11 +307,11 @@ export default function LoginPage() {
                     ← Change email or phone
                   </button>
                   {resendIn > 0 ? (
-                    <span className="text-[#6B6285]">Resend in {resendIn}s</span>
+                    <span className="inline-flex min-h-10 items-center text-[#6B6285]">Resend in {resendIn}s</span>
                   ) : (
                     <button
                       type="button"
-                      className="font-semibold text-[#584787] hover:underline"
+                      className="inline-flex min-h-10 items-center px-1 font-semibold text-[#584787] hover:underline"
                       onClick={() => void sendOtp()}
                     >
                       Resend code
@@ -365,13 +390,40 @@ export default function LoginPage() {
             )}
           </div>
 
-          <div className="mt-6 border-t border-[#EFEAF9] pt-4 text-center">
+          <div className="mt-6 border-t border-[#EFEAF9] pt-4 text-center space-y-2.5">
             <Link
               href="/seeker"
-              className="text-xs font-medium text-[#6B6285] hover:text-[#584787] no-underline"
+              className="inline-flex min-h-10 items-center justify-center rounded-lg px-2 text-xs font-medium text-[#6B6285] hover:text-[#584787] no-underline"
             >
-              Continue anonymously without signing in →
+              <span>
+                Continue anonymously without{' '}
+                <span className="whitespace-nowrap">signing in →</span>
+              </span>
             </Link>
+            <p className="text-[11px] leading-6 text-[#7A7194]">
+              By continuing, you agree to PsycBridge&apos;s{' '}
+              <Link
+                href="/terms-of-service"
+                className="inline-block py-0.5 font-medium text-[#584787] hover:underline no-underline"
+              >
+                Terms of Service
+              </Link>
+              ,{' '}
+              <Link
+                href="/terms"
+                className="inline-block py-0.5 font-medium text-[#584787] hover:underline no-underline"
+              >
+                Terms &amp; Conditions
+              </Link>
+              , and{' '}
+              <Link
+                href="/privacy"
+                className="inline-block py-0.5 font-medium text-[#584787] hover:underline no-underline"
+              >
+                Privacy Policy
+              </Link>
+              .
+            </p>
           </div>
         </div>
       </main>

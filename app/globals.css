@@ -4,31 +4,34 @@
 
 :root {
   color-scheme: light;
-  /* Full Lavender + Cherry Blossom + Warm Paper + Calm Sage Palette */
-  --background: #F9F5FA;
-  --foreground: #231B38;
+  /* Midnight Navy + Crisp Light Canvas + Periwinkle Indigo Clinical Palette */
+  --background: #F7F8FC;
+  --foreground: #12182D;
   --card: #FFFFFF;
-  --card-foreground: #231B38;
+  --card-foreground: #12182D;
   --popover: #FFFFFF;
-  --popover-foreground: #231B38;
-  --primary: #584787;
+  --popover-foreground: #12182D;
+  --primary: #6C5CE7;
   --primary-foreground: #FFFFFF;
-  --secondary: #F3ECF8;
-  --secondary-foreground: #2E2448;
-  --muted: #F6F1F8;
-  --muted-foreground: #6B6285;
-  --accent: #FCEBF0;
-  --accent-foreground: #7A334E;
-  --blossom: #E89CB3;
-  --blossom-soft: #FCEBF0;
-  --blossom-deep: #B85272;
-  --peach-wash: #F8DFD3;
-  --sage: #1E6B62;
-  --sage-soft: #E9F3F1;
+  --secondary: #F1EEFF;
+  --secondary-foreground: #2A2156;
+  --muted: #F3F5FA;
+  --muted-foreground: #66708A;
+  --accent: #F4F2FF;
+  --accent-foreground: #5243C2;
+  --navy: #12182D;
+  --navy-elevated: #18203B;
+  --navy-border: rgba(255, 255, 255, 0.09);
+  --blossom: #7B6EF6;
+  --blossom-soft: #F4F2FF;
+  --blossom-deep: #5243C2;
+  --peach-wash: #EEF0FA;
+  --sage: #059669;
+  --sage-soft: #ECFDF5;
   --destructive: #C81E1E;
-  --border: #E8DFEE;
-  --input: #D8CBE6;
-  --ring: #6A559C;
+  --border: #E5E8F2;
+  --input: #D6DCEB;
+  --ring: #6C5CE7;
   --radius: 0.75rem;
 }
 
@@ -79,6 +82,14 @@ body {
 }
 
 button,
+a,
+input,
+textarea,
+select {
+  touch-action: manipulation;
+}
+
+button,
 input,
 textarea,
 select {
@@ -103,22 +114,36 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-/* Painterly cherry-blossom & lavender brushstroke callout */
+/* Soft periwinkle-indigo highlight pill */
 .lavender-brush-ribbon {
   position: relative;
   display: inline-block;
-  background: linear-gradient(96deg, #F8D9E2 0%, #EFE0F7 48%, #F6D8CE 100%);
-  border-radius: 9999px 14px 9999px 18px / 18px 9999px 16px 9999px;
-  box-shadow: 0 3px 12px rgba(184, 82, 114, 0.12);
+  background: linear-gradient(96deg, #EFEBFF 0%, #E7E3FF 55%, #F0EEFF 100%);
+  border: 1px solid #DDD6FE;
+  border-radius: 9999px;
+  box-shadow: 0 3px 12px rgba(108, 92, 231, 0.12);
 }
 
-/* Warm lavender + cherry blossom + hint-of-sage paper atmosphere */
+/* Crisp light clinical canvas with subtle top atmospheric indigo glow */
 .lavender-paper-bg {
-  background-color: #F9F5FA;
+  background-color: #F7F8FC;
   background-image:
-    radial-gradient(ellipse 75% 48% at 10% 0%, rgba(244, 199, 213, 0.34), transparent 60%),
-    radial-gradient(ellipse 70% 45% at 92% 4%, rgba(214, 200, 244, 0.38), transparent 60%),
-    radial-gradient(ellipse 55% 40% at 50% 100%, rgba(233, 243, 241, 0.45), transparent 65%);
+    radial-gradient(ellipse 70% 42% at 15% 0%, rgba(118, 104, 240, 0.08), transparent 60%),
+    radial-gradient(ellipse 65% 40% at 88% 4%, rgba(18, 24, 45, 0.05), transparent 60%);
+}
+
+/* Signature Midnight Navy Hero & Shell Surface */
+.pb-navy-hero {
+  background: linear-gradient(135deg, #10162B 0%, #151D38 55%, #1B2446 100%);
+}
+
+.pb-indigo-pill {
+  background: linear-gradient(135deg, #7A6CF6 0%, #6354DC 100%);
+  box-shadow: 0 6px 18px rgba(108, 92, 231, 0.28);
+}
+
+.pb-indigo-pill:hover {
+  background: linear-gradient(135deg, #6E5FEF 0%, #5647CE 100%);
 }
 
 /* Gentle floating animation for cherry blossom petals */
@@ -142,9 +167,19 @@ button {
 /* ---- Mobile Web & Installed PWA WebApp basics ---- */
 html,
 body {
-  overflow-x: hidden;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
+}
+
+/* Hide scrollbars cleanly for touch horizontal pill bars */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 @media (display-mode: standalone) {

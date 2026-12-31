@@ -147,7 +147,7 @@ export interface RegistrationListItem {
   practitionerTier?: 'psychologist' | 'psychologist_gold';
   tierLabel?: string;
   isPremiumEligible?: boolean;
-  serviceModes?: ('online' | 'offline' | 'at_home')[];
+  serviceModes?: ('online' | 'offline' | 'hybrid' | 'at_home')[];
   statutoryGroup: string | null;
   highestQualification: string | null;
   licenseNumber: string | null;
@@ -231,7 +231,7 @@ export interface RegistrationDetail {
     practitionerTier?: 'psychologist' | 'psychologist_gold';
     tierLabel?: string;
     isPremiumEligible?: boolean;
-    serviceModes?: ('online' | 'offline' | 'at_home')[];
+    serviceModes?: ('online' | 'offline' | 'hybrid' | 'at_home')[];
     atHomeSurchargeInr?: number;
     sessionFeeInr: number | null;
     optInTalkNow: boolean;
@@ -429,7 +429,7 @@ export const adminApi = {
       practitionerTier: 'psychologist' | 'psychologist_gold';
       tierLabel: string;
       isPremiumEligible: boolean;
-      serviceModes: ('online' | 'offline' | 'at_home')[];
+      serviceModes: ('online' | 'offline' | 'hybrid' | 'at_home')[];
       atHomeSurchargeInr: number;
     }>(`/registrations/${encodeURIComponent(accountId)}/tier`, {
       method: 'PATCH',

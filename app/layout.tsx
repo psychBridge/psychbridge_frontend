@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
-import BlossomAccents from '@/components/blossom-accents'
 import PwaClient from '@/components/pwa-client'
 
 export const metadata: Metadata = {
@@ -12,7 +11,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     title: 'psycBridge',
-    statusBarStyle: 'default',
+    statusBarStyle: 'black-translucent',
   },
   formatDetection: {
     telephone: true,
@@ -30,7 +29,7 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   colorScheme: 'light',
-  themeColor: '#F8F6FC',
+  themeColor: '#12182D',
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
@@ -52,8 +51,7 @@ export default function RootLayout({
           href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400&display=swap"
         />
       </head>
-      <body className="font-pro-sans lavender-paper-bg text-[#231B38] antialiased selection:bg-[#F4C7D5]/60 selection:text-[#231B38] relative min-h-dvh">
-        <BlossomAccents />
+      <body className="font-pro-sans bg-[#F7F8FC] text-[#12182D] antialiased selection:bg-[#6C5CE7]/20 selection:text-[#12182D] relative min-h-dvh">
         <div className="relative z-10 flex min-h-dvh flex-col">
           <PwaClient />
           {children}

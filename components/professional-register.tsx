@@ -23,13 +23,20 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import OtpBoxes from '@/components/professional-otp'
 import { proMono, proSans } from '@/lib/pro-fonts'
 import {
+  clearProPrivateCache,
+  setProDraftHint,
+} from '@/lib/professional-local-cache'
+import {
+  ProApiError,
   professionalRegistrationApi,
   resolveStatutoryRequirement,
+  warmBackend,
   type DocKind,
+  type PractitionerDraftResponse,
   type ProfessionalApplicationReceipt,
   type ProfessionalRegistrationPayload,
   type UploadedDocMeta,
@@ -139,6 +146,7 @@ const GENDERS = ['Female', 'Male', 'Non-binary / Other', 'Prefer not to say']
 const SERVICE_MODE_OPTIONS = [
   { key: 'online', label: 'Online (Video)', premium: false },
   { key: 'offline', label: 'Offline (In-Person Clinic)', premium: false },
+  { key: 'hybrid', label: 'Hybrid (Online + Offline)', premium: false },
   { key: 'at_home', label: 'At Home (Premium)', premium: true },
 ] as const
 
@@ -187,9 +195,28 @@ function ageFromDob(v: string): number {
 
 export default function ProfessionalRegisterPage() {
   const router = useRouter()
-  const [hydrating, setHydrating] = useState(true)
+  // Never block fresh applicants on a blank full-screen spinner during backend cold starts;
+  // render Step 1 immediately while checking for a saved draft in the background.
+  const [checkingDraft, setCheckingDraft] = useState(true)
+  const userEditedStep1Ref = useRef(false)
   const [resumedStage, setResumedStage] = useState<string | null>(null)
   const [reviewerFeedback, setReviewerFeedback] = useState<string | null>(null)
+  const [magicLinkBanner, setMagicLinkBanner] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+  const [hasActiveDraft, setHasActiveDraft] = useState(false)
+  const [draftSyncState, setDraftSyncState] = useState<'idle' | 'saving' | 'saved'>('idle')
+  const [discardingDraft, setDiscardingDraft] = useState(false)
+
+  // Inline Resume Saved Draft panel (when practitioner logged off / switched browser / hit 48h temp hold)
+  const [resumeOpen, setResumeOpen] = useState(false)
+  const [resumeIdentifier, setResumeIdentifier] = useState('')
+  const [resumeCodeSent, setResumeCodeSent] = useState(false)
+  const [resumeMaskedTarget, setResumeMaskedTarget] = useState('')
+  const [resumeChannel, setResumeChannel] = useState<'email' | 'phone'>('email')
+  const [resumeDigits, setResumeDigits] = useState<string[]>(Array(6).fill(''))
+  const [resumeNote, setResumeNote] = useState('')
+  const [resumeErr, setResumeErr] = useState('')
+  const [resumeBusy, setResumeBusy] = useState(false)
+
   const [copiedId, setCopiedId] = useState(false)
   const [step, setStep] = useState(0)
   const [err, setErr] = useState('')
@@ -244,7 +271,7 @@ export default function ProfessionalRegisterPage() {
   const [focusAreas, setFocusAreas] = useState<string[]>([])
   const [showOtherFocusArea, setShowOtherFocusArea] = useState(false)
   const [otherFocusArea, setOtherFocusArea] = useState('')
-  const [serviceModes, setServiceModes] = useState<('online' | 'offline' | 'at_home')[]>(['online'])
+  const [serviceModes, setServiceModes] = useState<('online' | 'offline' | 'hybrid' | 'at_home')[]>(['online'])
   const [practitionerTier, setPractitionerTier] = useState<'psychologist' | 'psychologist_gold'>('psychologist')
   const [atHomeSurchargeInr, setAtHomeSurchargeInr] = useState('1000')
   const [sessionFeeInr, setSessionFeeInr] = useState('800')
@@ -279,159 +306,333 @@ export default function ProfessionalRegisterPage() {
 
   // Step 6
   const [receipt, setReceipt] = useState<ProfessionalApplicationReceipt | null>(null)
+  const [receiptPassword, setReceiptPassword] = useState('')
+  const [receiptConfirmPassword, setReceiptConfirmPassword] = useState('')
+  const [receiptPwSaving, setReceiptPwSaving] = useState(false)
+  const [receiptPwSaved, setReceiptPwSaved] = useState(false)
+  const [receiptPwErr, setReceiptPwErr] = useState('')
 
   const statutory = resolveStatutoryRequirement(category, isStudent)
   const canSelectGoldTier = !isStudent && parseInt(experience || '0', 10) >= 5
-  const hasInPersonComponent = serviceModes.includes('offline')
+  const hasInPersonComponent = serviceModes.includes('offline') || serviceModes.includes('hybrid')
 
-  // Hydrate existing draft or changes_requested application on mount;
-  // redirect already-submitted/verified practitioners straight to their workspace.
+  function applyServerDraft(
+    draft: PractitionerDraftResponse,
+    opts: { forcePersonal?: boolean; forceJumpStep?: boolean } = {},
+  ) {
+    setProDraftHint(true, draft.verificationStage)
+    setResumedStage(draft.verificationStage)
+    setHasActiveDraft(true)
+    if (draft.latestFeedback) setReviewerFeedback(draft.latestFeedback)
+
+    const shouldApplyPersonal =
+      opts.forcePersonal || !userEditedStep1Ref.current || draft.verificationStage === 'changes_requested'
+    if (draft.personal && shouldApplyPersonal) {
+      setName(draft.personal.fullName || '')
+      setDob(draft.personal.dob || '')
+      setGender(draft.personal.gender || '')
+      setStateName(draft.personal.state || '')
+      setCity(draft.personal.city || '')
+      if (draft.personal.email) setEmail(draft.personal.email)
+      if (draft.personal.phone) setPhone(draft.personal.phone)
+      setPublicAlias(draft.personal.publicAlias || '')
+      setLinkedinUrl(draft.personal.linkedinOrProfileUrl || '')
+      if (draft.personal.geoLat != null && draft.personal.geoLng != null) {
+        setGeoChip(`${draft.personal.geoLat}, ${draft.personal.geoLng}`)
+      }
+    }
+
+    setEmailVerified(Boolean(draft.verification?.emailVerified))
+    setPhoneVerified(Boolean(draft.verification?.phoneVerified))
+
+    if (draft.practice) {
+      setIsStudent(Boolean(draft.practice.isStudent))
+      setCategory(draft.practice.category || '')
+      setOtherCategory(draft.practice.otherCategory || '')
+      setQualification(draft.practice.qualification || '')
+      setOtherQualification(draft.practice.otherQualification || '')
+      setUniversity(draft.practice.university || '')
+      setQualifyingYear(draft.practice.qualifyingYear || '')
+      setDegreeMode(draft.practice.degreeMode || 'regular')
+      setExperience(String(draft.practice.experienceYears ?? 0))
+      setLicenseNo(draft.practice.licenseNo || '')
+      setStateMedicalCouncil(draft.practice.stateMedicalCouncil || '')
+      setLicenseYear(draft.practice.licenseYear || '')
+      setLicenseValidUntil(draft.practice.licenseValidUntil || '')
+      setSupervisorName(draft.practice.supervisorName || '')
+      setSupervisorCredential(draft.practice.supervisorCredential || '')
+      const knownLangs = (draft.practice.languages || []).filter((l) => LANGUAGES.includes(l))
+      const customLangs = (draft.practice.languages || []).filter((l) => !LANGUAGES.includes(l))
+      setLanguages(knownLangs)
+      if (customLangs.length > 0) {
+        setShowOtherLanguage(true)
+        setOtherLanguage(customLangs.join(', '))
+      }
+      const knownFocus = (draft.practice.focusAreas || []).filter((f) => FOCUS_AREAS.includes(f))
+      const customFocus = (draft.practice.focusAreas || []).filter((f) => !FOCUS_AREAS.includes(f))
+      setFocusAreas(knownFocus)
+      if (customFocus.length > 0) {
+        setShowOtherFocusArea(true)
+        setOtherFocusArea(customFocus.join(', '))
+      }
+      setTherapeuticApproaches(draft.practice.therapeuticApproaches || [])
+      const restoredTier = draft.practice.practitionerTier === 'psychologist_gold' ? 'psychologist_gold' : 'psychologist'
+      setPractitionerTier(restoredTier)
+      if (Array.isArray(draft.practice.serviceModes) && draft.practice.serviceModes.length > 0) {
+        setServiceModes(draft.practice.serviceModes)
+      } else {
+        const legacy = draft.practice.modality
+        if (legacy === 'in_person' || legacy === 'offline') setServiceModes(['offline'])
+        else if (legacy === 'hybrid') setServiceModes(['hybrid'])
+        else if (legacy === 'at_home' && restoredTier === 'psychologist_gold') setServiceModes(['at_home'])
+        else setServiceModes(['online'])
+      }
+      if (draft.practice.atHomeSurchargeInr != null) {
+        setAtHomeSurchargeInr(String(draft.practice.atHomeSurchargeInr))
+      }
+      setSessionFeeInr(String(draft.practice.sessionFeeInr ?? 0))
+      setOptInTalkNow(draft.practice.optInTalkNowFreeQueue ?? true)
+      setAssociationMembership(draft.practice.associationMembership || '')
+      setHasIndemnity(Boolean(draft.practice.hasIndemnityInsurance))
+      setIndemnityPolicyNo(draft.practice.indemnityPolicyNo || '')
+      setBio(draft.practice.shortBio || '')
+    }
+
+    if (draft.addresses) {
+      setPracticeSetting(draft.addresses.practiceSetting || 'online_home')
+      setSameAddress(Boolean(draft.addresses.sameAsResidential))
+      setClinicName(draft.addresses.clinicName || '')
+      if (draft.addresses.residentialAddress) {
+        setResAddr({
+          line1: draft.addresses.residentialAddress.line1 || '',
+          line2: draft.addresses.residentialAddress.line2 || '',
+          city: draft.addresses.residentialAddress.city || '',
+          state: draft.addresses.residentialAddress.state || '',
+          pincode: draft.addresses.residentialAddress.pincode || '',
+        })
+      }
+      if (draft.addresses.practiceAddress) {
+        setProfAddr({
+          line1: draft.addresses.practiceAddress.line1 || '',
+          line2: draft.addresses.practiceAddress.line2 || '',
+          city: draft.addresses.practiceAddress.city || '',
+          state: draft.addresses.practiceAddress.state || '',
+          pincode: draft.addresses.practiceAddress.pincode || '',
+        })
+      }
+      setPayoutUpi(draft.addresses.payoutUpiOrBankNote || '')
+    }
+
+    if (draft.compliance) {
+      setConsentGoodStanding(Boolean(draft.compliance.acceptedGoodStandingNoSanctions))
+      setConsentIndianLaws(Boolean(draft.compliance.acceptedIndianTelehealthAndDpdp))
+    }
+
+    if (Array.isArray(draft.documents) && draft.documents.length > 0) {
+      const restored: Record<DocKind, UploadedDocMeta | null> = {
+        govt_id: null,
+        degree: null,
+        license: null,
+        signature: null,
+        clinic_proof: null,
+        supporting_doc: null,
+      }
+      for (const d of draft.documents) {
+        if (d.processingStatus !== 'rejected_invalid_file' && d.kind in restored) {
+          restored[d.kind] = {
+            id: d.id,
+            kind: d.kind,
+            name: d.originalFilename,
+            size: d.sizeBytes,
+            mimeType: d.mimeType,
+            remoteKey: d.storageAddress || undefined,
+            sha256Preview: d.sha256Checksum ? d.sha256Checksum.slice(0, 12) : undefined,
+            processingStatus: d.processingStatus,
+            processingError: d.processingError ?? null,
+          }
+        }
+      }
+      setDocs(restored)
+    }
+
+    if (draft.verificationStage === 'changes_requested') {
+      setStep(4)
+    } else if (draft.verificationStage === 'draft' && (opts.forceJumpStep || !userEditedStep1Ref.current)) {
+      const emailOk = Boolean(draft.verification?.emailVerified)
+      if (typeof draft.currentStep === 'number' && draft.currentStep >= 0 && draft.currentStep <= 4) {
+        // Never jump past Step 2 if email isn't verified yet
+        setStep(emailOk ? Math.max(2, draft.currentStep) : Math.min(1, draft.currentStep))
+      } else if (draft.personal?.email) {
+        setStep(emailOk ? 2 : 1)
+      }
+    }
+    setDraftSyncState('saved')
+  }
+
+  // Keep latest non-personal step snapshot in a ref for debounced autosave & tab-close keepalive flush
+  const buildDraftProgressSnapshot = (overrideStep?: number) => {
+    const finalLangs = [
+      ...new Set([
+        ...languages,
+        ...(showOtherLanguage ? otherLanguage.split(',').map((s) => s.trim()).filter(Boolean) : []),
+      ]),
+    ]
+    const finalFocus = [
+      ...new Set([
+        ...focusAreas,
+        ...(showOtherFocusArea ? otherFocusArea.split(',').map((s) => s.trim()).filter(Boolean) : []),
+      ]),
+    ]
+    return {
+      currentStep: overrideStep ?? step,
+      practice: {
+        isStudent,
+        category,
+        otherCategory: category === 'Other — specify below' ? otherCategory.trim() : '',
+        qualification,
+        otherQualification: qualification === 'Other — specify below' ? otherQualification.trim() : '',
+        university: university.trim(),
+        qualifyingYear,
+        degreeMode,
+        experienceYears: parseInt(experience || '0', 10) || 0,
+        licenseNo: licenseNo.trim(),
+        stateMedicalCouncil,
+        licenseYear,
+        licenseValidUntil,
+        supervisorName: supervisorName.trim(),
+        supervisorCredential: supervisorCredential.trim(),
+        languages: finalLangs,
+        focusAreas: finalFocus,
+        therapeuticApproaches,
+        modality: (serviceModes.includes('hybrid') ? 'hybrid' : serviceModes[0] || 'online') as 'online' | 'offline' | 'hybrid' | 'at_home',
+        practitionerTier,
+        serviceModes,
+        atHomeSurchargeInr: Math.max(0, Math.min(15000, parseInt(atHomeSurchargeInr || '1000', 10) || 1000)),
+        sessionFeeInr: Math.max(0, Math.min(20000, parseInt(sessionFeeInr || '0', 10) || 0)),
+        optInTalkNowFreeQueue: optInTalkNow,
+        associationMembership: associationMembership.trim(),
+        hasIndemnityInsurance: hasIndemnity,
+        indemnityPolicyNo: hasIndemnity ? indemnityPolicyNo.trim() : '',
+        shortBio: bio.trim(),
+      },
+      addresses: {
+        practiceSetting,
+        sameAsResidential: sameAddress,
+        clinicName: clinicName.trim(),
+        residentialAddress: resAddr,
+        practiceAddress: sameAddress ? undefined : profAddr,
+        payoutUpiOrBankNote: payoutUpi.trim(),
+      },
+      compliance: {
+        acceptedGoodStandingNoSanctions: consentGoodStanding,
+        acceptedIndianTelehealthAndDpdp: consentIndianLaws,
+      },
+    }
+  }
+
+  const latestProgressRef = useRef<ReturnType<typeof buildDraftProgressSnapshot> | null>(null)
+  const hasActiveDraftRef = useRef(false)
+  const stepRef = useRef(step)
+  const lastSavedJsonRef = useRef('')
+
+  latestProgressRef.current = buildDraftProgressSnapshot()
+  hasActiveDraftRef.current = hasActiveDraft
+  stepRef.current = step
+
+  function flushDraftProgress(overrideStep?: number, opts: { keepalive?: boolean } = {}) {
+    if (!hasActiveDraftRef.current || stepRef.current >= 5) return
+    const snapshot = overrideStep !== undefined ? buildDraftProgressSnapshot(overrideStep) : latestProgressRef.current
+    if (!snapshot) return
+    const serialized = JSON.stringify(snapshot)
+    if (serialized === lastSavedJsonRef.current && !opts.keepalive) return
+    lastSavedJsonRef.current = serialized
+    if (!opts.keepalive) setDraftSyncState('saving')
+    void professionalRegistrationApi
+      .saveDraftProgress(snapshot, opts)
+      .then(() => {
+        if (!opts.keepalive) setDraftSyncState('saved')
+      })
+      .catch(() => {
+        if (!opts.keepalive) setDraftSyncState('idle')
+      })
+  }
+
+  // Hydrate existing temporary draft or changes_requested application in the background;
+  // handle magic-link redirect query parameters; redirect already-submitted/verified practitioners to workspace.
   useEffect(() => {
     let cancelled = false
+    warmBackend()
+
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
+    const emailVerifiedParam = params?.get('emailVerified') || null
+    const draftResumedParam = params?.get('draftResumed') || null
+    const verifiedEmailHint = params?.get('email') || null
+    const emailVerifyErrorParam = params?.get('emailVerifyError') || null
+
+    if (typeof window !== 'undefined' && (emailVerifiedParam || draftResumedParam || emailVerifyErrorParam)) {
+      const cleanUrl = window.location.pathname + (window.location.hash || '')
+      window.history.replaceState({}, '', cleanUrl)
+    }
+
+    const formatVerifyLinkError = (code: string): string => {
+      if (code === 'VERIFICATION_LINK_EXPIRED') {
+        return 'That email verification link has expired. Request a fresh verification email or 6-digit code.'
+      }
+      if (code === 'INVALID_VERIFICATION_LINK') {
+        return 'That verification link is invalid or was superseded by a newer email. Request a new code or link.'
+      }
+      return 'Email verification could not be completed from that link. Request a fresh verification email.'
+    }
+
     async function hydrateFromServer() {
       try {
-        const draft = await professionalRegistrationApi.getDraft()
+        const draft = await professionalRegistrationApi.getDraft({ timeoutMs: 8000, skipRefresh: true })
         if (cancelled) return
 
         if (['submitted', 'in_review', 'onboarding_call', 'verified'].includes(draft.verificationStage)) {
+          setProDraftHint(false)
           router.replace('/professional/dashboard')
           return
         }
 
-        setResumedStage(draft.verificationStage)
-        if (draft.latestFeedback) setReviewerFeedback(draft.latestFeedback)
+        applyServerDraft(draft, { forcePersonal: Boolean(draftResumedParam), forceJumpStep: Boolean(draftResumedParam) })
 
-        if (draft.personal) {
-          setName(draft.personal.fullName || '')
-          setDob(draft.personal.dob || '')
-          setGender(draft.personal.gender || '')
-          setStateName(draft.personal.state || '')
-          setCity(draft.personal.city || '')
-          if (draft.personal.email) setEmail(draft.personal.email)
-          if (draft.personal.phone) setPhone(draft.personal.phone)
-          setPublicAlias(draft.personal.publicAlias || '')
-          setLinkedinUrl(draft.personal.linkedinOrProfileUrl || '')
-          if (draft.personal.geoLat != null && draft.personal.geoLng != null) {
-            setGeoChip(`${draft.personal.geoLat}, ${draft.personal.geoLng}`)
-          }
+        if (draftResumedParam === '1') {
+          setMagicLinkBanner({
+            kind: 'success',
+            text: 'Welcome back! Your saved temporary draft has been restored right where you left off (held for up to 48 hours until you submit).',
+          })
+        } else if ((emailVerifiedParam === '1' || emailVerifiedParam === 'already') && draft.verification?.emailVerified) {
+          setMagicLinkBanner({
+            kind: 'success',
+            text: 'Email address verified via link! Continue with your credentials — your details are kept temporary for up to 48 hours until final submission.',
+          })
+        } else if (emailVerifyErrorParam) {
+          setMagicLinkBanner({
+            kind: 'error',
+            text: formatVerifyLinkError(emailVerifyErrorParam),
+          })
         }
-
-        setEmailVerified(Boolean(draft.verification?.emailVerified))
-        setPhoneVerified(Boolean(draft.verification?.phoneVerified))
-
-        if (draft.practice) {
-          setIsStudent(Boolean(draft.practice.isStudent))
-          setCategory(draft.practice.category || '')
-          setOtherCategory(draft.practice.otherCategory || '')
-          setQualification(draft.practice.qualification || '')
-          setOtherQualification(draft.practice.otherQualification || '')
-          setUniversity(draft.practice.university || '')
-          setQualifyingYear(draft.practice.qualifyingYear || '')
-          setDegreeMode(draft.practice.degreeMode || 'regular')
-          setExperience(String(draft.practice.experienceYears ?? 0))
-          setLicenseNo(draft.practice.licenseNo || '')
-          setStateMedicalCouncil(draft.practice.stateMedicalCouncil || '')
-          setLicenseYear(draft.practice.licenseYear || '')
-          setLicenseValidUntil(draft.practice.licenseValidUntil || '')
-          setSupervisorName(draft.practice.supervisorName || '')
-          setSupervisorCredential(draft.practice.supervisorCredential || '')
-          const knownLangs = draft.practice.languages.filter((l) => LANGUAGES.includes(l))
-          const customLangs = draft.practice.languages.filter((l) => !LANGUAGES.includes(l))
-          setLanguages(knownLangs)
-          if (customLangs.length > 0) {
-            setShowOtherLanguage(true)
-            setOtherLanguage(customLangs.join(', '))
-          }
-          const knownFocus = draft.practice.focusAreas.filter((f) => FOCUS_AREAS.includes(f))
-          const customFocus = draft.practice.focusAreas.filter((f) => !FOCUS_AREAS.includes(f))
-          setFocusAreas(knownFocus)
-          if (customFocus.length > 0) {
-            setShowOtherFocusArea(true)
-            setOtherFocusArea(customFocus.join(', '))
-          }
-          setTherapeuticApproaches(draft.practice.therapeuticApproaches || [])
-          const restoredTier = draft.practice.practitionerTier === 'psychologist_gold' ? 'psychologist_gold' : 'psychologist'
-          setPractitionerTier(restoredTier)
-          if (Array.isArray(draft.practice.serviceModes) && draft.practice.serviceModes.length > 0) {
-            setServiceModes(draft.practice.serviceModes)
-          } else {
-            const legacy = draft.practice.modality
-            if (legacy === 'in_person' || legacy === 'offline') setServiceModes(['offline'])
-            else if (legacy === 'hybrid') setServiceModes(['online', 'offline'])
-            else if (legacy === 'at_home' && restoredTier === 'psychologist_gold') setServiceModes(['at_home'])
-            else setServiceModes(['online'])
-          }
-          if (draft.practice.atHomeSurchargeInr != null) {
-            setAtHomeSurchargeInr(String(draft.practice.atHomeSurchargeInr))
-          }
-          setSessionFeeInr(String(draft.practice.sessionFeeInr ?? 0))
-          setOptInTalkNow(draft.practice.optInTalkNowFreeQueue ?? true)
-          setAssociationMembership(draft.practice.associationMembership || '')
-          setHasIndemnity(Boolean(draft.practice.hasIndemnityInsurance))
-          setIndemnityPolicyNo(draft.practice.indemnityPolicyNo || '')
-          setBio(draft.practice.shortBio || '')
+      } catch (e) {
+        if (e instanceof ProApiError && (e.status === 401 || e.status === 403)) {
+          setProDraftHint(false)
         }
-
-        if (draft.addresses) {
-          setPracticeSetting(draft.addresses.practiceSetting || 'online_home')
-          setSameAddress(Boolean(draft.addresses.sameAsResidential))
-          setClinicName(draft.addresses.clinicName || '')
-          if (draft.addresses.residentialAddress) {
-            setResAddr({
-              line1: draft.addresses.residentialAddress.line1 || '',
-              line2: draft.addresses.residentialAddress.line2 || '',
-              city: draft.addresses.residentialAddress.city || '',
-              state: draft.addresses.residentialAddress.state || '',
-              pincode: draft.addresses.residentialAddress.pincode || '',
-            })
-          }
-          if (draft.addresses.practiceAddress) {
-            setProfAddr({
-              line1: draft.addresses.practiceAddress.line1 || '',
-              line2: draft.addresses.practiceAddress.line2 || '',
-              city: draft.addresses.practiceAddress.city || '',
-              state: draft.addresses.practiceAddress.state || '',
-              pincode: draft.addresses.practiceAddress.pincode || '',
-            })
-          }
-          setPayoutUpi(draft.addresses.payoutUpiOrBankNote || '')
+        if (draftResumedParam === '1' || emailVerifiedParam === '1' || emailVerifiedParam === 'already') {
+          setMagicLinkBanner({
+            kind: 'success',
+            text: verifiedEmailHint
+              ? `Email (${verifiedEmailHint}) verified! You can return to your original registration tab — it will update automatically.`
+              : 'Your email address has been verified! Return to your original registration tab to continue.',
+          })
+        } else if (emailVerifyErrorParam) {
+          setMagicLinkBanner({
+            kind: 'error',
+            text: formatVerifyLinkError(emailVerifyErrorParam),
+          })
         }
-
-        if (Array.isArray(draft.documents) && draft.documents.length > 0) {
-          const restored: Record<DocKind, UploadedDocMeta | null> = {
-            govt_id: null,
-            degree: null,
-            license: null,
-            signature: null,
-            clinic_proof: null,
-            supporting_doc: null,
-          }
-          for (const d of draft.documents) {
-            if (d.processingStatus === 'stored' && d.kind in restored) {
-              restored[d.kind] = {
-                id: d.id,
-                kind: d.kind,
-                name: d.originalFilename,
-                size: d.sizeBytes,
-                mimeType: d.mimeType,
-                remoteKey: d.storageAddress || undefined,
-                sha256Preview: d.sha256Checksum ? d.sha256Checksum.slice(0, 12) : undefined,
-                processingStatus: d.processingStatus,
-              }
-            }
-          }
-          setDocs(restored)
-        }
-
-        if (draft.verificationStage === 'draft' && draft.personal?.email) {
-          setStep(draft.verification?.emailVerified ? 2 : 1)
-        } else if (draft.verificationStage === 'changes_requested') {
-          setStep(4)
-        }
-      } catch {
         // Fresh visitor with no draft/session cookie — stay on Step 1
       } finally {
-        if (!cancelled) setHydrating(false)
+        if (!cancelled) setCheckingDraft(false)
       }
     }
 
@@ -440,6 +641,129 @@ export default function ProfessionalRegisterPage() {
       cancelled = true
     }
   }, [router])
+
+  // Debounced background auto-save for Steps 3-5 so accidental refreshes/logoffs never lose progress
+  useEffect(() => {
+    if (!hasActiveDraft || step < 2 || step >= 5) return
+    const timer = setTimeout(() => {
+      flushDraftProgress()
+    }, 1200)
+    return () => clearTimeout(timer)
+  }, [
+    hasActiveDraft,
+    step,
+    isStudent,
+    category,
+    otherCategory,
+    qualification,
+    otherQualification,
+    university,
+    qualifyingYear,
+    degreeMode,
+    experience,
+    licenseNo,
+    stateMedicalCouncil,
+    licenseYear,
+    licenseValidUntil,
+    supervisorName,
+    supervisorCredential,
+    languages,
+    showOtherLanguage,
+    otherLanguage,
+    focusAreas,
+    showOtherFocusArea,
+    otherFocusArea,
+    therapeuticApproaches,
+    serviceModes,
+    practitionerTier,
+    atHomeSurchargeInr,
+    sessionFeeInr,
+    optInTalkNow,
+    associationMembership,
+    hasIndemnity,
+    indemnityPolicyNo,
+    bio,
+    practiceSetting,
+    sameAddress,
+    clinicName,
+    resAddr,
+    profAddr,
+    payoutUpi,
+    consentGoodStanding,
+    consentIndianLaws,
+  ])
+
+  // Flush draft immediately via keepalive if user closes tab, refreshes, or switches away accidentally
+  useEffect(() => {
+    const onPageHide = () => {
+      if (hasActiveDraftRef.current && stepRef.current >= 2 && stepRef.current < 5) {
+        flushDraftProgress(undefined, { keepalive: true })
+      }
+    }
+    const onVisChange = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden' &&
+        hasActiveDraftRef.current &&
+        stepRef.current >= 2 &&
+        stepRef.current < 5
+      ) {
+        flushDraftProgress(undefined, { keepalive: true })
+      }
+    }
+    window.addEventListener('pagehide', onPageHide)
+    document.addEventListener('visibilitychange', onVisChange)
+    return () => {
+      window.removeEventListener('pagehide', onPageHide)
+      document.removeEventListener('visibilitychange', onVisChange)
+    }
+  }, [])
+
+  // Auto-detect email verification when the applicant clicks the magic link in another tab or device and returns
+  useEffect(() => {
+    if (step !== 1 || emailVerified || !codeSent) return
+    let active = true
+    const syncVerification = async () => {
+      try {
+        const draft = await professionalRegistrationApi.getDraft({ timeoutMs: 8000, skipRefresh: true })
+        if (!active) return
+        if (draft.verification?.emailVerified) {
+          setEmailVerified(true)
+          setPhoneVerified(Boolean(draft.verification?.phoneVerified))
+          setCodeSent(false)
+          setOtpNote('')
+          setErr('')
+          setMagicLinkBanner({
+            kind: 'success',
+            text: 'Email address verified via link! You can now continue to credentials.',
+          })
+        }
+      } catch {
+        // ignore transient network errors on tab focus
+      }
+    }
+    const onFocus = () => {
+      void syncVerification()
+    }
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void syncVerification()
+      }
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      active = false
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [step, emailVerified, codeSent])
+
+  useEffect(() => {
+    if (name || email || phone) {
+      userEditedStep1Ref.current = true
+    }
+  }, [name, email, phone])
 
   useEffect(() => {
     if (resendIn <= 0) return
@@ -515,6 +839,9 @@ export default function ProfessionalRegisterPage() {
         geoCoords: geoChip || undefined,
         linkedinOrProfileUrl: linkedinUrl.trim() || undefined,
       })
+      setProDraftHint(true, 'draft')
+      setHasActiveDraft(true)
+      setDraftSyncState('saved')
       setEmailVerified(Boolean(saved.verification?.emailVerified))
       setPhoneVerified(Boolean(saved.verification?.phoneVerified))
       setChannel('email')
@@ -522,9 +849,123 @@ export default function ProfessionalRegisterPage() {
       setOtpNote('')
       setStep(1)
     } catch (e) {
+      if (e instanceof ProApiError && e.code === 'TEMP_DRAFT_EXISTS') {
+        setResumeIdentifier(email.trim() || phone.trim())
+        setResumeOpen(true)
+        setResumeCodeSent(false)
+        setResumeErr('')
+        setResumeNote(e.message)
+      }
       setErr((e as Error).message)
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function sendResumeDraftCode() {
+    const clean = resumeIdentifier.trim()
+    if (!clean) {
+      setResumeErr('Enter the email address or 10-digit mobile number you started registering with.')
+      return
+    }
+    setResumeBusy(true)
+    setResumeErr('')
+    setResumeNote('')
+    try {
+      const res = await professionalRegistrationApi.sendResumeDraftOtp({ identifier: clean })
+      setResumeCodeSent(true)
+      setResumeMaskedTarget(res.maskedTarget)
+      setResumeChannel(res.channel)
+      setResumeDigits(Array(6).fill(''))
+      setResumeNote(
+        res.deliveryMode === 'live'
+          ? `Resume code${res.verificationLinkSent ? ' and one-click link' : ''} sent to ${res.maskedTarget}.`
+          : res.note || `Resume code dispatched to ${res.maskedTarget}.`,
+      )
+    } catch (e) {
+      setResumeErr((e as Error).message)
+    } finally {
+      setResumeBusy(false)
+    }
+  }
+
+  async function verifyResumeDraftCode() {
+    const code = resumeDigits.join('')
+    if (code.length < 6) {
+      setResumeErr('Enter all 6 digits.')
+      return
+    }
+    setResumeBusy(true)
+    setResumeErr('')
+    try {
+      await professionalRegistrationApi.verifyResumeDraftOtp({
+        identifier: resumeIdentifier.trim(),
+        code,
+        channel: resumeChannel,
+      })
+      const draft = await professionalRegistrationApi.getDraft({ timeoutMs: 8000, skipRefresh: true })
+      applyServerDraft(draft, { forcePersonal: true, forceJumpStep: true })
+      setResumeOpen(false)
+      setResumeCodeSent(false)
+      setResumeDigits(Array(6).fill(''))
+      setErr('')
+      setMagicLinkBanner({
+        kind: 'success',
+        text: 'Saved temporary draft restored! Continue right where you left off.',
+      })
+    } catch (e) {
+      setResumeDigits(Array(6).fill(''))
+      setResumeErr((e as Error).message)
+    } finally {
+      setResumeBusy(false)
+    }
+  }
+
+  async function discardCurrentDraft() {
+    setDiscardingDraft(true)
+    setErr('')
+    setDocErr('')
+    try {
+      await professionalRegistrationApi.discardDraft()
+    } catch {
+      // Ignore if already expired on server
+    } finally {
+      clearProPrivateCache()
+      setHasActiveDraft(false)
+      setResumedStage(null)
+      setDraftSyncState('idle')
+      setEmailVerified(false)
+      setPhoneVerified(false)
+      setCodeSent(false)
+      setOtpNote('')
+      setName('')
+      setDob('')
+      setGender('')
+      setStateName('')
+      setCity('')
+      setEmail('')
+      setPhone('')
+      setPublicAlias('')
+      setLinkedinUrl('')
+      setGeoChip('')
+      setDocs({
+        govt_id: null,
+        degree: null,
+        license: null,
+        signature: null,
+        clinic_proof: null,
+        supporting_doc: null,
+      })
+      setConsentGoodStanding(false)
+      setConsentIndianLaws(false)
+      setStep(0)
+      userEditedStep1Ref.current = false
+      lastSavedJsonRef.current = ''
+      setMagicLinkBanner({
+        kind: 'success',
+        text: 'Temporary draft discarded and contact hold released. You can start fresh below.',
+      })
+      setDiscardingDraft(false)
     }
   }
 
@@ -697,7 +1138,7 @@ export default function ProfessionalRegisterPage() {
     if (finalFocusAreas.length > 8) return setErr('Select at most 8 primary clinical focus areas.')
 
     if (serviceModes.length < 1) {
-      return setErr('Select at least one service mode (Online, Offline, or At Home).')
+      return setErr('Select at least one service mode (Online, Offline, Hybrid, or At Home).')
     }
     if (practitionerTier === 'psychologist_gold' && (!canSelectGoldTier)) {
       return setErr('Psychologist Gold / Premium tier requires non-student status and at least 5 years experience.')
@@ -712,6 +1153,7 @@ export default function ProfessionalRegisterPage() {
     }
 
     setErr('')
+    flushDraftProgress(3)
     setStep(3)
   }
 
@@ -734,6 +1176,7 @@ export default function ProfessionalRegisterPage() {
     }
 
     setErr('')
+    flushDraftProgress(4)
     setStep(4)
   }
 
@@ -776,12 +1219,34 @@ export default function ProfessionalRegisterPage() {
   }
 
   async function submitApplication() {
-    if (!docs.govt_id) return setDocErr('Upload your Government-issued Photo ID.')
-    if (!docs.degree) return setDocErr('Upload your highest qualifying degree certificate (or marksheet for interns).')
-    if (statutory.licenseRequired && !docs.license) {
-      return setDocErr(`Upload your ${statutory.group === 'NMC' ? 'SMC / NMC' : 'RCI CRR'} registration certificate.`)
+    if (!docs.govt_id || docs.govt_id.processingStatus === 'failed') {
+      return setDocErr(
+        docs.govt_id?.processingStatus === 'failed'
+          ? 'Your Government-issued Photo ID failed storage processing. Remove and re-upload it.'
+          : 'Upload your Government-issued Photo ID.',
+      )
     }
-    if (!docs.signature) return setDocErr('Upload your digital signature image.')
+    if (!docs.degree || docs.degree.processingStatus === 'failed') {
+      return setDocErr(
+        docs.degree?.processingStatus === 'failed'
+          ? 'Your degree certificate failed storage processing. Remove and re-upload it.'
+          : 'Upload your highest qualifying degree certificate (or marksheet for interns).',
+      )
+    }
+    if (statutory.licenseRequired && (!docs.license || docs.license.processingStatus === 'failed')) {
+      return setDocErr(
+        docs.license?.processingStatus === 'failed'
+          ? `Your ${statutory.group === 'NMC' ? 'SMC / NMC' : 'RCI CRR'} registration certificate failed storage processing. Remove and re-upload it.`
+          : `Upload your ${statutory.group === 'NMC' ? 'SMC / NMC' : 'RCI CRR'} registration certificate.`,
+      )
+    }
+    if (!docs.signature || docs.signature.processingStatus === 'failed') {
+      return setDocErr(
+        docs.signature?.processingStatus === 'failed'
+          ? 'Your digital signature failed storage processing. Remove and re-upload it.'
+          : 'Upload your digital signature image.',
+      )
+    }
     if (!consentGoodStanding) return setDocErr('Please confirm the Good Standing declaration.')
     if (!consentIndianLaws) return setDocErr('Please accept compliance with MHCA 2017, Telemedicine Guidelines & DPDP Act 2023.')
 
@@ -832,7 +1297,7 @@ export default function ProfessionalRegisterPage() {
             ...(showOtherFocusArea ? otherFocusArea.split(',').map((s) => s.trim()).filter(Boolean) : []),
           ]),
         ],
-        modality: serviceModes[0] || 'online',
+        modality: serviceModes.includes('hybrid') ? 'hybrid' : serviceModes[0] || 'online',
         practitionerTier,
         serviceModes,
         atHomeSurchargeInr: Math.max(0, Math.min(15000, parseInt(atHomeSurchargeInr || '1000', 10) || 1000)),
@@ -861,6 +1326,7 @@ export default function ProfessionalRegisterPage() {
 
     try {
       const res = await professionalRegistrationApi.submitApplication(payload)
+      clearProPrivateCache()
       setReceipt(res)
       setStep(5)
     } catch (e) {
@@ -882,10 +1348,40 @@ export default function ProfessionalRegisterPage() {
     else void submitApplication()
   }
 
+  async function saveReceiptPassword() {
+    if (receiptPassword.length < 8) {
+      setReceiptPwErr('Password must be at least 8 characters long.')
+      return
+    }
+    if (receiptPassword !== receiptConfirmPassword) {
+      setReceiptPwErr('Passwords do not match.')
+      return
+    }
+    setReceiptPwSaving(true)
+    setReceiptPwErr('')
+    try {
+      await professionalRegistrationApi.setMyPassword({
+        newPassword: receiptPassword,
+        confirmPassword: receiptConfirmPassword,
+      })
+      setReceiptPwSaved(true)
+      setReceiptPassword('')
+      setReceiptConfirmPassword('')
+    } catch (e) {
+      setReceiptPwErr((e as Error).message)
+    } finally {
+      setReceiptPwSaving(false)
+    }
+  }
+
   function back() {
     setErr('')
     setDocErr('')
-    setStep((s) => Math.max(0, s - 1))
+    const prevStep = Math.max(0, step - 1)
+    if (hasActiveDraft && step >= 2 && step < 5) {
+      flushDraftProgress(prevStep)
+    }
+    setStep(prevStep)
   }
 
   const contact = channel === 'phone' ? `+91 ${phone}` : email
@@ -901,17 +1397,6 @@ export default function ProfessionalRegisterPage() {
           : step === 3
             ? 'Continue to documents'
             : 'Submit for verification'
-
-  if (hydrating) {
-    return (
-      <div className={`${proSans.className} min-h-screen bg-[#F9F5FA] text-[#231B38] grid place-items-center px-4`}>
-        <div className="flex items-center gap-2 text-sm text-[#52496B]">
-          <Loader2 className="size-4 animate-spin text-[#584787]" />
-          <span>Loading your registration progress…</span>
-        </div>
-      </div>
-    )
-  }
 
   // ==========================================================================
   // STEP 6: SUBMITTED RECEIPT (Stripe / Zocdoc clean light verification summary)
@@ -1045,6 +1530,65 @@ export default function ProfessionalRegisterPage() {
               </div>
             </div>
 
+            {/* Optional Post-Registration Password Setup */}
+            <div className="mt-6 rounded-lg border border-[#E8DFEE] bg-[#FAF6FB] p-4 sm:p-5">
+              <div className="flex items-start gap-2.5">
+                <Lock className="mt-0.5 size-4 shrink-0 text-[#584787]" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-[#231B38]">
+                    Set a Sign-In Password (Optional)
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#52496B]">
+                    Password sign-in is the default on the practitioner login page (OTP is always available too). Set one now, or anytime later under <strong>Settings</strong> or via <strong>Forgot password?</strong>.
+                  </p>
+
+                  {receiptPwSaved ? (
+                    <div className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-1.5 text-xs font-medium text-[#047857]">
+                      <CheckCircle2 className="size-3.5" /> Password saved! You can now sign in with Password or OTP.
+                    </div>
+                  ) : (
+                    <div className="mt-3 space-y-2.5">
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={receiptPassword}
+                          onChange={(e) => {
+                            setReceiptPassword(e.target.value)
+                            if (receiptPwErr) setReceiptPwErr('')
+                          }}
+                          placeholder="Create password (min 8 chars)"
+                          className="h-9.5 w-full rounded-lg border border-[#D8CBE6] bg-white px-3 text-xs text-[#231B38] outline-none placeholder:text-[#8D84A6] focus:border-[#584787]"
+                        />
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={receiptConfirmPassword}
+                          onChange={(e) => {
+                            setReceiptConfirmPassword(e.target.value)
+                            if (receiptPwErr) setReceiptPwErr('')
+                          }}
+                          placeholder="Confirm password"
+                          className="h-9.5 w-full rounded-lg border border-[#D8CBE6] bg-white px-3 text-xs text-[#231B38] outline-none placeholder:text-[#8D84A6] focus:border-[#584787]"
+                        />
+                      </div>
+                      {receiptPwErr && (
+                        <p className="text-xs text-[#B91C1C]">{receiptPwErr}</p>
+                      )}
+                      <button
+                        type="button"
+                        disabled={receiptPwSaving || receiptPassword.length < 8 || receiptConfirmPassword.length < 8}
+                        onClick={() => void saveReceiptPassword()}
+                        className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-[#584787] bg-white px-3.5 text-xs font-semibold text-[#584787] hover:bg-[#FCEBF0] disabled:opacity-50"
+                      >
+                        {receiptPwSaving ? 'Saving…' : 'Save Password'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[#E8DFEE] pt-5">
               <p className="text-xs text-[#6B6285]">
                 You are already signed in. Save your Temporary Login ID for future sign-ins.
@@ -1068,21 +1612,39 @@ export default function ProfessionalRegisterPage() {
     <div className={`${proSans.className} min-h-screen bg-[#F9F5FA] text-[#231B38]`}>
       {/* Clean Top Bar */}
       <header className="sticky top-0 z-20 border-b border-[#E8DFEE] bg-white">
-        <div className="mx-auto flex h-15 max-w-3xl items-center justify-between gap-3 px-4 sm:px-6">
-          <Link href="/professional" className="flex items-center gap-2.5 text-[#231B38] no-underline">
+        <div className="mx-auto flex min-h-14 sm:min-h-15 max-w-3xl items-center justify-between gap-2.5 px-3.5 sm:px-6 py-1.5">
+          <Link href="/professional" className="flex min-h-11 items-center gap-2 sm:gap-2.5 text-[#231B38] no-underline min-w-0">
             <img src="/psycbridge-logo.png" alt="psycBridge" width={32} height={32} className="size-8 shrink-0 rounded-lg object-cover" />
-            <span>
+            <span className="min-w-0">
               <strong className="block text-sm font-semibold leading-tight">psycBridge</strong>
-              <span className="block text-[11px] text-[#6B6285]">Practitioner Registration</span>
+              <span className="flex items-center gap-1.5 truncate text-[11px] text-[#6B6285]">
+                <span>Practitioner Registration</span>
+                {checkingDraft && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FAF6FB] px-1.5 py-0.5 text-[10px] text-[#584787]">
+                    <Loader2 className="size-2.5 animate-spin" /> Syncing draft
+                  </span>
+                )}
+                {!checkingDraft && hasActiveDraft && resumedStage !== 'changes_requested' && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#E8DFEE] bg-[#FAF6FB] px-1.5 py-0.5 text-[10px] text-[#584787]">
+                    {draftSyncState === 'saving' ? (
+                      <>
+                        <Loader2 className="size-2.5 animate-spin" /> Saving draft…
+                      </>
+                    ) : (
+                      <>Draft saved · 48h</>
+                    )}
+                  </span>
+                )}
+              </span>
             </span>
           </Link>
 
-          <div className="flex items-center gap-3 text-xs">
+          <div className="flex items-center gap-2 sm:gap-3 text-xs shrink-0">
             <Link
               href="/professional/field-guide"
               target="_blank"
               rel="noopener noreferrer"
-              className="hidden sm:inline-block text-[11px] text-[#6B6285] hover:text-[#231B38] hover:underline no-underline"
+              className="hidden sm:inline-flex min-h-10 items-center text-[11px] text-[#6B6285] hover:text-[#231B38] hover:underline no-underline"
             >
               Required vs Optional ↗
             </Link>
@@ -1090,13 +1652,13 @@ export default function ProfessionalRegisterPage() {
               href="/professional/terms"
               target="_blank"
               rel="noopener noreferrer"
-              className="hidden sm:inline-block text-[11px] text-[#6B6285] hover:text-[#231B38] hover:underline no-underline"
+              className="hidden sm:inline-flex min-h-10 items-center text-[11px] text-[#6B6285] hover:text-[#231B38] hover:underline no-underline"
             >
               Terms ↗
             </Link>
             <Link
               href="/professional/login"
-              className="font-semibold text-[#584787] hover:underline no-underline"
+              className="inline-flex min-h-10 items-center whitespace-nowrap rounded-lg border border-[#D8CBE6] bg-[#FAF6FB] px-3 font-semibold text-[#584787] hover:bg-[#F3ECF8] no-underline"
             >
               Sign in
             </Link>
@@ -1104,18 +1666,19 @@ export default function ProfessionalRegisterPage() {
         </div>
       </header>
 
-      <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-8">
-        {/* Horizontal Steps on Top */}
-        <nav aria-label="Registration steps" className="mb-6 rounded-xl border border-[#E8DFEE] bg-white px-4 py-3.5 sm:px-6 shadow-[0_1px_2px_rgba(10,37,64,0.04)]">
-          <ol className="flex items-center justify-between gap-2">
+      <div className="mx-auto max-w-3xl px-3.5 py-5 sm:px-6 sm:py-8">
+        {/* Horizontal Steps on Top — compact circles below lg so 768px tablet never overflows */}
+        <nav aria-label="Registration steps" className="mb-5 sm:mb-6 rounded-xl border border-[#E8DFEE] bg-white px-3.5 py-3.5 sm:px-5 shadow-[0_1px_2px_rgba(10,37,64,0.04)]">
+          <ol className="flex items-center justify-between gap-1.5 sm:gap-2">
             {STEPS.map((s, i) => {
               const done = i < step
               const active = i === step
               return (
-                <li key={s.title} className="flex flex-1 items-center gap-2 last:flex-none">
+                <li key={s.title} className="flex flex-1 min-w-0 items-center gap-1.5 sm:gap-2 last:flex-none">
                   <button
                     type="button"
                     disabled={i > step}
+                    aria-label={`Step ${i + 1}: ${s.title}`}
                     onClick={() => {
                       if (i < step) {
                         setErr('')
@@ -1123,12 +1686,12 @@ export default function ProfessionalRegisterPage() {
                         setStep(i)
                       }
                     }}
-                    className={`flex items-center gap-2 text-left transition-opacity ${
+                    className={`flex min-h-10 min-w-10 items-center justify-center lg:justify-start gap-2 rounded-lg text-left transition-opacity ${
                       i > step ? 'opacity-50 cursor-default' : 'cursor-pointer'
                     }`}
                   >
                     <span
-                      className={`grid size-6.5 shrink-0 place-items-center rounded-full text-xs font-semibold transition-colors ${
+                      className={`grid size-8 sm:size-7 shrink-0 place-items-center rounded-full text-xs font-semibold transition-colors ${
                         done
                           ? 'border border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]'
                           : active
@@ -1138,7 +1701,7 @@ export default function ProfessionalRegisterPage() {
                     >
                       {done ? <Check className="size-3.5" /> : i + 1}
                     </span>
-                    <span className="hidden md:block whitespace-nowrap">
+                    <span className="hidden lg:block truncate">
                       <span className={`block text-xs font-semibold ${active ? 'text-[#231B38]' : done ? 'text-[#059669]' : 'text-[#6B6285]'}`}>
                         {s.title}
                       </span>
@@ -1151,13 +1714,40 @@ export default function ProfessionalRegisterPage() {
               )
             })}
           </ol>
-          <div className="mt-2 flex items-center justify-between text-[11px] text-[#6B6285] md:hidden">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-[#6B6285] lg:hidden">
             <span className="font-medium text-[#231B38]">
               Step {step + 1} of {STEPS.length}: {STEPS[step].title}
             </span>
             <span>{STEPS[step].sub}</span>
           </div>
         </nav>
+
+        {/* Magic-link email verification status banner */}
+        {magicLinkBanner && (
+          <div
+            className={`mb-5 flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs leading-relaxed ${
+              magicLinkBanner.kind === 'success'
+                ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
+                : 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]'
+            }`}
+          >
+            <div className="flex items-start gap-2">
+              {magicLinkBanner.kind === 'success' ? (
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+              ) : (
+                <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              )}
+              <span>{magicLinkBanner.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMagicLinkBanner(null)}
+              className="shrink-0 font-semibold underline opacity-80 hover:opacity-100"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* Reviewer feedback banner when editing a changes_requested application */}
         {resumedStage === 'changes_requested' && (
@@ -1180,15 +1770,111 @@ export default function ProfessionalRegisterPage() {
                  ============================================================ */}
               {step === 0 && (
                 <>
-                  <div className="border-b border-[#E8DFEE] pb-4">
-                    <p className={`${proMono.className} text-[11px] font-medium text-[#584787]`}>STEP 1 OF 5</p>
-                    <h1 className="mt-1 text-xl sm:text-2xl font-semibold tracking-tight text-[#231B38]">
-                      Personal &amp; identity details
-                    </h1>
-                    <p className="mt-1 text-sm text-[#52496B]">
-                      Use your legal details as printed on your degree or council certificate. Seekers never see your private KYC data.
-                    </p>
+                  <div className="border-b border-[#E8DFEE] pb-4 flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className={`${proMono.className} text-[11px] font-medium text-[#584787]`}>STEP 1 OF 5</p>
+                      <h1 className="mt-1 text-xl sm:text-2xl font-semibold tracking-tight text-[#231B38]">
+                        Personal &amp; identity details
+                      </h1>
+                      <p className="mt-1 text-sm text-[#52496B]">
+                        Use your legal details as printed on your degree or council certificate. Progress is auto-saved temporarily for 48 hours and only committed to the database when you submit.
+                      </p>
+                    </div>
+                    {!hasActiveDraft && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResumeOpen((v) => !v)
+                          setResumeErr('')
+                          if (!resumeIdentifier && (email.trim() || phone.trim())) {
+                            setResumeIdentifier(email.trim() || phone.trim())
+                          }
+                        }}
+                        className="shrink-0 rounded-lg border border-[#D8CBE6] bg-[#FAF6FB] px-3 py-2 text-xs font-semibold text-[#584787] hover:bg-[#F3ECF8]"
+                      >
+                        {resumeOpen ? 'Hide draft resume' : 'Resume saved draft'}
+                      </button>
+                    )}
                   </div>
+
+                  {resumeOpen && (
+                    <div className="mt-5 rounded-xl border border-[#D8CBE6] bg-[#FAF6FB] p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-[#231B38]">Resume a saved temporary draft</p>
+                          <p className="mt-0.5 text-xs text-[#52496B]">
+                            Logged off or switched devices? Verify an OTP or email magic link to restore all your saved steps (kept for up to 48 hours).
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResumeOpen(false)
+                            setResumeCodeSent(false)
+                            setResumeErr('')
+                          }}
+                          className="text-xs font-medium text-[#6B6285] hover:text-[#231B38]"
+                        >
+                          Close
+                        </button>
+                      </div>
+
+                      {!resumeCodeSent ? (
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            className={INPUT}
+                            placeholder="Email address or 10-digit mobile number"
+                            value={resumeIdentifier}
+                            onChange={(e) => {
+                              setResumeIdentifier(e.target.value)
+                              if (resumeErr) setResumeErr('')
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={resumeBusy}
+                            onClick={() => void sendResumeDraftCode()}
+                            className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#584787] px-4 text-xs font-semibold text-white hover:bg-[#473772] disabled:opacity-50"
+                          >
+                            {resumeBusy ? 'Sending…' : 'Send Resume Code'} <ArrowRight className="size-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <p className="text-xs text-[#3B2D5C]">
+                            Enter the 6-digit code sent to <strong>{resumeMaskedTarget}</strong> (or click the link in your email).
+                          </p>
+                          <OtpBoxes digits={resumeDigits} setDigits={setResumeDigits} invalid={!!resumeErr && resumeDigits.join('').length === 6} />
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <button
+                              type="button"
+                              disabled={resumeBusy || resumeDigits.join('').length < 6}
+                              onClick={() => void verifyResumeDraftCode()}
+                              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#584787] px-4 text-xs font-semibold text-white hover:bg-[#473772] disabled:opacity-50"
+                            >
+                              {resumeBusy ? 'Restoring…' : 'Restore Draft'} <Check className="size-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={resumeBusy}
+                              onClick={() => setResumeCodeSent(false)}
+                              className="text-xs font-medium text-[#6B6285] hover:text-[#231B38]"
+                            >
+                              Change email / mobile
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {resumeNote && !resumeErr && (
+                        <p className="text-xs text-[#584787]">{resumeNote}</p>
+                      )}
+                      {resumeErr && (
+                        <p className="text-xs text-[#B91C1C]">{resumeErr}</p>
+                      )}
+                    </div>
+                  )}
 
                   <div className="mt-6 grid gap-5 sm:grid-cols-2">
                     <div className="sm:col-span-2">
@@ -1318,7 +2004,7 @@ export default function ProfessionalRegisterPage() {
                         <button
                           type="button"
                           onClick={detectLocation}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-[#D8CBE6] bg-white px-2.5 py-1.5 text-xs font-medium text-[#3B2D5C] hover:bg-[#F3ECF8]"
+                          className="inline-flex min-h-10.5 items-center gap-1.5 rounded-lg border border-[#D8CBE6] bg-white px-3.5 py-2 text-xs font-medium text-[#3B2D5C] hover:bg-[#F3ECF8]"
                         >
                           {geoBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Navigation className="size-3.5" />}
                           {geoBusy ? 'Detecting…' : 'Attach GPS location (Optional)'}
@@ -1694,7 +2380,7 @@ export default function ProfessionalRegisterPage() {
                             <label className={LABEL} htmlFor="pf-reg">
                               {statutory.numberLabel}
                             </label>
-                            <div className="flex gap-2">
+                            <div className="flex flex-col min-[380px]:flex-row gap-2">
                               <input
                                 id="pf-reg"
                                 className={`${INPUT} ${proMono.className}`}
@@ -1706,7 +2392,7 @@ export default function ProfessionalRegisterPage() {
                                 type="button"
                                 onClick={runLicensePrecheck}
                                 disabled={busy}
-                                className="shrink-0 rounded-lg border border-[#D8CBE6] bg-white px-3.5 text-xs font-semibold text-[#584787] hover:bg-[#FAF6FB]"
+                                className="min-h-11 shrink-0 rounded-lg border border-[#D8CBE6] bg-white px-4 text-xs font-semibold text-[#584787] hover:bg-[#FAF6FB]"
                               >
                                 Pre-check
                               </button>
@@ -1856,7 +2542,7 @@ export default function ProfessionalRegisterPage() {
                       )}
                     </div>
 
-                    {/* Psychologist Tier & Service Modes (Online / Offline / At Home Premium) */}
+                    {/* Psychologist Tier & Service Modes (Online / Offline / Hybrid / At Home Premium) */}
                     <div className="rounded-lg border border-[#E8DFEE] bg-[#FAF6FB] p-4 space-y-4">
                       <div>
                         <FieldLabel>Psychologist Tier</FieldLabel>
@@ -1906,8 +2592,8 @@ export default function ProfessionalRegisterPage() {
 
                       <div className="grid gap-4 sm:grid-cols-3">
                         <div className="sm:col-span-2">
-                          <FieldLabel>Service modes offered (pick 1–3)</FieldLabel>
-                          <div className="grid grid-cols-3 gap-1.5">
+                          <FieldLabel>Service modes offered (pick 1–4)</FieldLabel>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             {SERVICE_MODE_OPTIONS.map((m) => {
                               const active = serviceModes.includes(m.key)
                               const locked = m.premium && practitionerTier !== 'psychologist_gold'
@@ -1925,7 +2611,7 @@ export default function ProfessionalRegisterPage() {
                                         : [...prev, m.key],
                                     )
                                   }}
-                                  className={`rounded-lg border px-2.5 py-2 text-xs font-medium transition-all disabled:opacity-45 ${
+                                  className={`min-h-11 rounded-lg border px-3 py-2 text-xs font-medium transition-all disabled:opacity-45 ${
                                     active
                                       ? m.premium
                                         ? 'border-2 border-[#D97706] bg-[#FFFBEB] text-[#92400E]'
@@ -1938,6 +2624,9 @@ export default function ProfessionalRegisterPage() {
                               )
                             })}
                           </div>
+                          <p className="mt-1.5 text-[11px] text-[#6B6285]">
+                            Hybrid lets you receive both Online &amp; Offline bookings from clients.
+                          </p>
                         </div>
                         <div>
                           <FieldLabel htmlFor="pf-fee" optional>
@@ -2389,20 +3078,20 @@ export default function ProfessionalRegisterPage() {
                 </div>
               )}
 
-              {/* Persistent Card Footer (Stripe / Cal.com pattern) */}
-              <div className="mt-7 flex items-center justify-between gap-3 border-t border-[#E8DFEE] pt-5">
+              {/* Persistent Card Footer (stacked on small screens so primary button never clips) */}
+              <div className="mt-7 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-[#E8DFEE] pt-5">
                 {step > 0 ? (
                   <button
                     type="button"
                     onClick={back}
-                    className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#D8CBE6] bg-white px-4 text-sm font-medium text-[#3B2D5C] hover:bg-[#FAF6FB]"
+                    className="inline-flex min-h-11 w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-[#D8CBE6] bg-white px-4 text-sm font-medium text-[#3B2D5C] hover:bg-[#FAF6FB]"
                   >
                     <ArrowLeft className="size-4" /> Back
                   </button>
                 ) : (
                   <Link
                     href="/professional/login"
-                    className="text-sm font-medium text-[#52496B] hover:text-[#231B38] no-underline"
+                    className="inline-flex min-h-10 items-center justify-center sm:justify-start text-sm font-medium text-[#52496B] hover:text-[#231B38] no-underline"
                   >
                     Already registered? Sign in
                   </Link>
@@ -2412,9 +3101,9 @@ export default function ProfessionalRegisterPage() {
                   type="button"
                   onClick={continueStep}
                   disabled={busy}
-                  className="inline-flex h-10.5 items-center gap-2 rounded-lg bg-[#584787] px-5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#473772] disabled:opacity-50"
+                  className="inline-flex min-h-11.5 w-full sm:w-auto items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-[#584787] px-5 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#473772] disabled:opacity-50"
                 >
-                  {busy ? 'Saving…' : footerAction} <ArrowRight className="size-4" />
+                  {busy ? 'Saving…' : footerAction} <ArrowRight className="size-4 shrink-0" />
                 </button>
               </div>
             </div>
@@ -2423,9 +3112,22 @@ export default function ProfessionalRegisterPage() {
         {/* Subtle Corner Utility Links */}
         <footer className="mt-4 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-[#6B6285]">
           <span className="inline-flex items-center gap-1.5">
-            <Lock className="size-3 text-[#059669]" /> Saved securely in PostgreSQL · KYC vault encrypted
+            <Lock className="size-3 text-[#059669]" /> Temporary draft auto-saved for 48h · Saved to database only on final submission
           </span>
           <div className="flex flex-wrap items-center gap-3">
+            {hasActiveDraft && resumedStage !== 'changes_requested' && (
+              <>
+                <button
+                  type="button"
+                  disabled={discardingDraft}
+                  onClick={() => void discardCurrentDraft()}
+                  className="text-[#B91C1C] hover:underline disabled:opacity-50"
+                >
+                  {discardingDraft ? 'Discarding…' : 'Discard draft & start fresh'}
+                </button>
+                <span>·</span>
+              </>
+            )}
             <Link
               href="/professional/field-guide"
               target="_blank"
@@ -2474,21 +3176,42 @@ function DocDropzone({
   uploading?: boolean
   onPick: (f: File | null) => void
 }) {
+  const isFailed = file?.processingStatus === 'failed'
+  const isQueued = file?.processingStatus === 'queued' || file?.processingStatus === 'processing'
+
   return (
     <div
       className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-lg border px-4 py-3.5 transition-colors ${
-        file
-          ? 'border-[#A7F3D0] bg-[#ECFDF5]/60'
-          : 'border-[1.5px] border-dashed border-[#D8CBE6] bg-[#FAF6FB] hover:border-[#8D84A6]'
+        isFailed
+          ? 'border-[#FECACA] bg-[#FEF2F2]/80'
+          : isQueued
+            ? 'border-[#FDE68A] bg-[#FFFBEB]/70'
+            : file
+              ? 'border-[#A7F3D0] bg-[#ECFDF5]/60'
+              : 'border-[1.5px] border-dashed border-[#D8CBE6] bg-[#FAF6FB] hover:border-[#8D84A6]'
       }`}
     >
       <div className="flex items-center gap-3 min-w-0">
         <span
           className={`grid size-10 shrink-0 place-items-center rounded-lg border ${
-            file ? 'border-[#A7F3D0] bg-white text-[#059669]' : 'border-[#E8DFEE] bg-white text-[#52496B]'
+            isFailed
+              ? 'border-[#FECACA] bg-white text-[#DC2626]'
+              : isQueued
+                ? 'border-[#FDE68A] bg-white text-[#D97706]'
+                : file
+                  ? 'border-[#A7F3D0] bg-white text-[#059669]'
+                  : 'border-[#E8DFEE] bg-white text-[#52496B]'
           }`}
         >
-          {uploading ? <Loader2 className="size-4.5 animate-spin text-[#584787]" /> : file ? <Check className="size-4.5" /> : icon}
+          {uploading ? (
+            <Loader2 className="size-4.5 animate-spin text-[#584787]" />
+          ) : isFailed ? (
+            <AlertCircle className="size-4.5" />
+          ) : file ? (
+            <Check className="size-4.5" />
+          ) : (
+            icon
+          )}
         </span>
         <div className="min-w-0">
           <p className="text-sm font-medium text-[#231B38]">
@@ -2499,12 +3222,14 @@ function DocDropzone({
               <span className="text-xs font-normal text-[#6B6285]">(Optional)</span>
             )}
           </p>
-          <p className="truncate text-xs text-[#6B6285]">
+          <p className={`truncate text-xs ${isFailed ? 'text-[#B91C1C]' : 'text-[#6B6285]'}`}>
             {uploading
               ? 'Uploading & validating magic bytes via KYC worker…'
-              : file
-                ? `${file.name} (${(file.size / 1024).toFixed(0)} KB)${file.remoteKey ? ` · stored` : ''}`
-                : hint}
+              : isFailed
+                ? `${file.name} — failed${file.processingError ? `: ${file.processingError}` : ' (remove & re-upload)'}`
+                : file
+                  ? `${file.name} (${(file.size / 1024).toFixed(0)} KB)${file.remoteKey ? ' · stored' : isQueued ? ' · processing…' : ''}`
+                  : hint}
           </p>
         </div>
       </div>
@@ -2513,12 +3238,16 @@ function DocDropzone({
         <button
           type="button"
           onClick={() => onPick(null)}
-          className="shrink-0 rounded-md border border-[#D8CBE6] bg-white px-3 py-1.5 text-xs font-medium text-[#3B2D5C] hover:bg-[#FAF6FB]"
+          className={`min-h-10 w-full sm:w-auto shrink-0 rounded-lg border px-3.5 py-2 text-xs font-medium ${
+            isFailed
+              ? 'border-[#FECACA] bg-white text-[#B91C1C] hover:bg-[#FEF2F2]'
+              : 'border-[#D8CBE6] bg-white text-[#3B2D5C] hover:bg-[#FAF6FB]'
+          }`}
         >
-          Remove
+          {isFailed ? 'Remove & retry' : 'Remove'}
         </button>
       ) : (
-        <label className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#D8CBE6] bg-white px-3 py-1.5 text-xs font-medium text-[#231B38] hover:bg-[#F3ECF8] ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
+        <label className={`inline-flex min-h-10 w-full sm:w-auto shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#D8CBE6] bg-white px-3.5 py-2 text-xs font-medium text-[#231B38] hover:bg-[#F3ECF8] ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
           <UploadCloud className="size-3.5 text-[#584787]" />
           {uploading ? 'Uploading…' : 'Upload'}
           <input
